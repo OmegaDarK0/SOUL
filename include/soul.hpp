@@ -1,81 +1,110 @@
 #ifndef SOUL_HPP
 #define SOUL_HPP
 
-#include "ecs.hpp"
-#include "components.hpp"
+#include "souldef.hpp"
+
+#if defined(_WIN32) || defined(__CYGWIN__)
+    #define SOUL_EXPORT __declspec(dllexport)
+    #define SOUL_IMPORT __declspec(dllimport)
+#elif defined(__GNUC__) && (__GNUC__ >= 4)
+    #define SOUL_EXPORT __attribute__((visibility("default")))
+    #define SOUL_IMPORT __attribute__((visibility("default")))
+#else
+    #define SOUL_EXPORT
+    #define SOUL_IMPORT
+#endif
+
+#if defined(SOUL_STATIC)
+    #define SOUL_API
+#elif defined(SOUL_BUILD_DLL)
+    #define SOUL_API SOUL_EXPORT
+#else
+    #define SOUL_API SOUL_IMPORT
+#endif
 
 namespace soul {
 
-    // ============================================================================
-    // ENGINE CONFIGURATION
-    // ============================================================================
-    // The Front-end configuration structure. This is passed by the user
-    // to initialize the engine and is later split into Back-end contexts.
+    class registry;
+
+    namespace internal {
+        SOUL_API void* arena_alloc(arena* target, uint64 size, uint32 alignment);
+        SOUL_API void log_push(log_level level, const char* file, int line, const char* fmt, ...);
+        [[noreturn]] SOUL_API void assert_fail(const char* condition, const char* file, int line);
+    }
+
     struct engine_config {
-        const char* title = "SOUL ENGINE";  // Window title bar text
-        uint64 memory_size = 32768;         // Total memory allocated by the Global Arena
-        uint32 window_width = 1280;         // Physical window width in pixels
-        uint32 window_height = 720;         // Physical window height in pixels
-        uint32 logic_width = 800;           // Logical resolution width for rendering
-        uint32 logic_height = 600;          // Logical resolution height for rendering
+        const char* title = "SOUL ENGINE";
 
-        // Physics & World boundaries
-        float world_width = 12.5f;          // Absolute world width in physical units
-        float world_height = 9.375f;        // Absolute world height in physical units
-        float ppu = 64.0f;                  // Pixels Per Unit (Render scale)
+        uint64 memory_size = 4 * MiB;
+        uint64 frame_memory_size = 256 * KiB;
 
-        // ECS & Memory limits
-        uint32 max_entities = 64;           // Maximum number of active entities allowed
-        uint32 max_assets = 64;             // Maximum number of loaded assets (textures, etc.)
-        uint32 max_render_commands = 256;   // Maximum sprites drawn per frame
-        uint32 max_jobs = 64;               // Maximum parallel jobs for the thread pool
+        uint32 window_width = 1280;
+        uint32 window_height = 720;
+        uint32 logic_width = 800;
+        uint32 logic_height = 600;
+        window_flags win_flags = window_flags::shown;
+        render_flags rnd_flags = render_flags::accelerated | render_flags::present_vsync;
 
-        // Spatial Grid (Broad-phase collision)
-        uint32 grid_width = 0;              // Auto-calculated if set to 0
-        uint32 grid_height = 0;             // Auto-calculated if set to 0
-        float cell_size = 2.0f;             // Optimal cell size for spatial partitioning
+        float world_width = 12.5f;
+        float world_height = 9.375f;
+        float ppu = 64.0f;
+
+        uint32 max_entities = 256;
+        uint32 max_assets = 64;
+        uint32 max_render_commands = 512;
+        uint32 max_jobs = 64;
+
+        uint32 grid_width = 0;
+        uint32 grid_height = 0;
+        float  cell_size = 2.0f;
     };
 
-    // Function pointer type for the user's custom gameplay loop
-    typedef void (*game_update_fn)(registry& world, float dt);
+    using game_update_fn = void (*)(registry& world, float dt);
 
-    // ============================================================================
-    // CORE ENGINE CLASS
-    // ============================================================================
-    // The main application wrapper. It manages the lifecycle of the window,
-    // the global memory arena, and the core systems (Physics, Render, ECS).
     class SOUL_API engine {
         game_update_fn m_game_update = nullptr;
 
     public:
-        // Initializes the engine subsystems (Window, Arena, ECS, Systems)
         engine(int argc, char* argv[], engine_config config);
-
-        // Cleans up all resources and flushes memory upon exit
         ~engine();
 
-        // Disable copy/assignment to prevent accidental engine duplication
         engine(const engine&) = delete;
         engine& operator=(const engine&) = delete;
 
-        // Global accessors
         static registry& get_world();
         static asset load_texture(const char* name);
+        static void release_texture(asset handle);
+        static const window* get_window();
+        static arena* get_level_arena();
+        static arena* get_frame_arena();
+        static void print_memory();
 
-        // Registers the user's custom gameplay logic function
         void set_game_update(const game_update_fn func) { m_game_update = func; }
-
-        // Starts the main engine loop (Blocking call)
         void run() const;
     };
 
-    // ============================================================================
-    // ENTRY POINT HELPER
-    // ============================================================================
-    // Inline helper to easily instantiate the engine from the main() function
     inline engine init(const int argc, char* argv[], const engine_config& config = {}) {
         return {argc, argv, config};
     }
+
 }
+
+#define SOUL_LOG_DEBUG(...) ::soul::internal::log_push(::soul::log_level::debug, __FILE__, __LINE__, __VA_ARGS__)
+#define SOUL_LOG_OK(...)    ::soul::internal::log_push(::soul::log_level::ok,    __FILE__, __LINE__, __VA_ARGS__)
+#define SOUL_LOG_INFO(...)  ::soul::internal::log_push(::soul::log_level::info,  __FILE__, __LINE__, __VA_ARGS__)
+#define SOUL_LOG_WARN(...)  ::soul::internal::log_push(::soul::log_level::warn,  __FILE__, __LINE__, __VA_ARGS__)
+#define SOUL_LOG_ERROR(...) ::soul::internal::log_push(::soul::log_level::error, __FILE__, __LINE__, __VA_ARGS__)
+#define SOUL_LOG_FATAL(...) ::soul::internal::log_push(::soul::log_level::fatal, __FILE__, __LINE__, __VA_ARGS__)
+
+#ifdef NDEBUG
+    #define SOUL_ASSERT(condition) ((void)0)
+#else
+    #define SOUL_ASSERT(condition) \
+        do { \
+            if (!(condition)) { \
+                ::soul::internal::assert_fail(#condition, __FILE__, __LINE__); \
+            } \
+        } while (0)
+#endif
 
 #endif //SOUL_HPP

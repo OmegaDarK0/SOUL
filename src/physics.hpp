@@ -4,9 +4,11 @@
 #include "ecs.hpp"
 
 namespace soul {
+
     struct physics {
         static void update(registry& world, float dt);
     };
+
 }
 
 #endif //SOUL_PHYSICS_HPP
