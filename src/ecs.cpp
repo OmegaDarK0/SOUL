@@ -139,6 +139,16 @@ namespace soul {
 
                 std::memcpy(m_alive, in, m_max_entities);
             }
+
+            void clear() {
+                m_available_count = m_max_entities;
+                m_alive_count = 0;
+                for (entity i = 0; i < m_max_entities; ++i) {
+                    m_signatures[i] = 0;
+                    m_alive[i] = 0;
+                    m_available_entities[i] = m_max_entities - 1 - i;
+                }
+            }
         };
 
         class component_pool {
@@ -252,6 +262,13 @@ namespace soul {
                     std::memcpy(m_data, in, active_data_bytes);
                 }
             }
+
+            void clear() {
+                m_size = 0;
+                for (entity i = 0; i < m_max_entities; ++i) {
+                    m_entity_to_index[i] = NULL_ENTITY;
+                }
+            }
         };
 
         struct context_slot {
@@ -267,6 +284,9 @@ namespace soul {
         entity_manager entities;
         component_pool* pools[MAX_COMPONENTS] = {nullptr};
         context_slot contexts[MAX_CONTEXTS] = {};
+        entity* destroy_queue = nullptr;
+        uint8* destroy_pending = nullptr;
+        uint32 destroy_count = 0;
         uint32 max_entities = 0;
     };
 
@@ -278,6 +298,12 @@ namespace soul {
         m_impl->arena = void_arena;
         m_impl->max_entities = max_entities;
         m_impl->entities.init(max_entities, void_arena);
+
+        m_impl->destroy_queue = arena_make_array<entity>(max_entities, void_arena);
+        m_impl->destroy_pending = arena_make_array<uint8>(max_entities, void_arena);
+        SOUL_ASSERT(m_impl->destroy_queue != nullptr && m_impl->destroy_pending != nullptr);
+        std::memset(m_impl->destroy_pending, 0, max_entities);
+        m_impl->destroy_count = 0;
     }
 
     entity registry::create_entity() {
@@ -286,12 +312,44 @@ namespace soul {
 
     void registry::destroy_entity(const entity e) {
         if (!m_impl->entities.is_alive(e)) return;
+        m_impl->destroy_pending[e] = 0;
         m_impl->entities.destroy_entity(e);
         for (auto* pool : m_impl->pools) {
             if (pool != nullptr) {
                 pool->entity_destroyed(e);
             }
         }
+    }
+
+    void registry::queue_destroy(const entity e) {
+        if (!m_impl->entities.is_alive(e) || m_impl->destroy_pending[e] != 0) return;
+        m_impl->destroy_pending[e] = 1;
+        m_impl->destroy_queue[m_impl->destroy_count++] = e;
+    }
+
+    bool registry::is_pending_destroy(const entity e) const {
+        return e < m_impl->max_entities && m_impl->destroy_pending[e] != 0;
+    }
+
+    void registry::flush_destroyed() {
+        const uint32 count = m_impl->destroy_count;
+        for (uint32 i = 0; i < count; ++i) {
+            const entity e = m_impl->destroy_queue[i];
+            m_impl->destroy_pending[e] = 0;
+            destroy_entity(e);
+        }
+        m_impl->destroy_count = 0;
+    }
+
+    void registry::clear_entities() {
+        m_impl->entities.clear();
+        for (auto* pool : m_impl->pools) {
+            if (pool != nullptr) {
+                pool->clear();
+            }
+        }
+        m_impl->destroy_count = 0;
+        std::memset(m_impl->destroy_pending, 0, m_impl->max_entities);
     }
 
     bool registry::is_alive(const entity e) const {
@@ -430,6 +488,8 @@ namespace soul {
                 in += size;
             }
         }
+        m_impl->destroy_count = 0;
+        std::memset(m_impl->destroy_pending, 0, m_impl->max_entities);
     }
 
 }

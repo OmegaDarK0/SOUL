@@ -106,6 +106,14 @@ namespace soul {
         }
     };
 
+    struct collision_event {
+        entity a = NULL_ENTITY;
+        entity b = NULL_ENTITY;
+        vec2f normal = {.x = 0.0f, .y = 0.0f};
+        float penetration = 0.0f;
+        bool is_trigger = false;
+    };
+
 }
 
 #endif //SOUL_COMPONENTS_HPP

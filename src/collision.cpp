@@ -10,6 +10,7 @@ namespace soul {
     namespace {
         struct collision_job_data {
             registry* world;
+            event_bus* events;
             const entity* active_entities;
             const vec3f* snapshot_positions;
             uint32 start_idx;
@@ -27,16 +28,16 @@ namespace soul {
     }
 
     static void collision_worker_task(const void* user_data) {
-        const auto* data  = static_cast<const collision_job_data*>(user_data);
+        const auto* data = static_cast<const collision_job_data*>(user_data);
         registry& world = *data->world;
+        event_bus& events = *data->events;
 
         for (uint32 idx = data->start_idx; idx < data->end_idx; ++idx) {
             const entity p_entity = data->active_entities[idx];
             const auto&[imass, bounciness, is_ghost] = world.get_component<body>(p_entity);
-            if (is_ghost) continue;
 
             auto& p_trans = world.get_component<transform>(p_entity);
-            const auto& p_size  = world.get_component<size>(p_entity);
+            const auto& p_size = world.get_component<size>(p_entity);
             auto&[direction, speed] = world.get_component<velocity>(p_entity);
 
             vec3f pos = data->snapshot_positions[p_entity];
@@ -50,7 +51,7 @@ namespace soul {
             for (int32 ny = min_y; ny <= max_y; ++ny) {
                 for (int32 nx = min_x; nx <= max_x; ++nx) {
                     const spatial_entry* entries = nullptr;
-                    uint32 count   = 0;
+                    uint32 count = 0;
                     scene::get_cell_entities(static_cast<uint32>(nx), static_cast<uint32>(ny), entries, count);
 
                     for (uint32 i = 0; i < count; ++i) {
@@ -70,29 +71,52 @@ namespace soul {
                         }
 
                         const auto& o_body = world.get_component<body>(obstacle);
-                        if (o_body.is_ghost) continue;
-
                         const auto& o_trans = world.get_component<transform>(obstacle);
-                        const auto& o_size  = world.get_component<size>(obstacle);
+                        const auto& o_size = world.get_component<size>(obstacle);
 
                         float overlap_x = 0.0f, overlap_y = 0.0f, dx = 0.0f, dy = 0.0f;
                         if (utils::check_aabb(pos, p_trans.scale, p_size,
                                               data->snapshot_positions[obstacle], o_trans.scale, o_size,
                                               overlap_x, overlap_y, dx, dy)) {
-                            const float sum_imass = imass + o_body.imass;
+                            const bool is_trigger = is_ghost || o_body.is_ghost;
 
-                            if (const float push_ratio = sum_imass == 0.0f ? 0.5f : imass / sum_imass; push_ratio > 0.0f) {
-                                if (overlap_x < overlap_y) {
-                                    const float move_x = dx >= 0.0f ? overlap_x : -overlap_x;
-                                    pos.x += move_x * push_ratio;
-                                    if (direction.x * move_x < 0.0f) {
-                                        direction.x = bounciness == 0.0f ? 0.0f : -direction.x * bounciness;
-                                    }
-                                } else {
-                                    const float move_y = dy >= 0.0f ? overlap_y : -overlap_y;
-                                    pos.y += move_y * push_ratio;
-                                    if (direction.y * move_y < 0.0f) {
-                                        direction.y = bounciness == 0.0f ? 0.0f : -direction.y * bounciness;
+                            vec2f normal = {.x = 0.0f, .y = 0.0f};
+                            float penetration = 0.0f;
+
+                            if (overlap_x < overlap_y) {
+                                normal.x = dx >= 0.0f ? 1.0f : -1.0f;
+                                penetration = overlap_x;
+                            } else {
+                                normal.y = dy >= 0.0f ? 1.0f : -1.0f;
+                                penetration = overlap_y;
+                            }
+
+                            const bool obstacle_is_dynamic = world.has_component<velocity>(obstacle);
+                            if (!obstacle_is_dynamic || p_entity < obstacle) {
+                                events.publish(collision_event{
+                                    .a = p_entity,
+                                    .b = obstacle,
+                                    .normal = normal,
+                                    .penetration = penetration,
+                                    .is_trigger = is_trigger
+                                });
+                            }
+
+                            if (!is_trigger) {
+                                const float sum_imass = imass + o_body.imass;
+                                if (const float push_ratio = sum_imass == 0.0f ? 0.5f : imass / sum_imass; push_ratio > 0.0f) {
+                                    if (overlap_x < overlap_y) {
+                                        const float move_x = normal.x * overlap_x;
+                                        pos.x += move_x * push_ratio;
+                                        if (direction.x * move_x < 0.0f) {
+                                            direction.x = bounciness == 0.0f ? 0.0f : -direction.x * bounciness;
+                                        }
+                                    } else {
+                                        const float move_y = normal.y * overlap_y;
+                                        pos.y += move_y * push_ratio;
+                                        if (direction.y * move_y < 0.0f) {
+                                            direction.y = bounciness == 0.0f ? 0.0f : -direction.y * bounciness;
+                                        }
                                     }
                                 }
                             }
@@ -101,7 +125,9 @@ namespace soul {
                 }
             }
 
-            p_trans.position = pos;
+            if (!is_ghost) {
+                p_trans.position = pos;
+            }
         }
     }
 
@@ -119,6 +145,7 @@ namespace soul {
             auto&[direction, speed] = world.get_component<velocity>(e);
             const auto&[dimension] = world.get_component<size>(e);
             const auto& col = world.get_component<body>(e);
+            if (col.is_ghost) continue;
 
             const float half_ent_w = dimension.x * trans.scale.x * 0.5f;
             const float half_ent_h = dimension.y * trans.scale.y * 0.5f;
@@ -141,7 +168,7 @@ namespace soul {
         }
     }
 
-    void collision::resolve_solids(registry& world, VoidArena* frame_arena) {
+    void collision::resolve_solids(registry& world, event_bus& events, VoidArena* frame_arena) {
         uint32 active_count = 0;
         for (const entity e : world.get_view<transform, size, velocity, body>()) {
             if (active_count < s_max_entities) {
@@ -160,10 +187,10 @@ namespace soul {
             snapshot_positions[e] = world.get_component<transform>(e).position;
         }
 
-        constexpr uint32 MULTITHREAD_THRESHOLD = 32;
-        if (active_count < MULTITHREAD_THRESHOLD) {
-            collision_job_data single_job = {
+        if (constexpr uint32 MULTITHREAD_THRESHOLD = 32; active_count < MULTITHREAD_THRESHOLD) {
+            const collision_job_data single_job = {
                 .world = &world,
+                .events = &events,
                 .active_entities = s_active_entities,
                 .snapshot_positions = snapshot_positions,
                 .start_idx = 0,
@@ -185,6 +212,7 @@ namespace soul {
             const uint32 end = std::min(i + chunk_size, active_count);
             jobs[jobs_dispatched] = {
                 .world = &world,
+                .events = &events,
                 .active_entities = s_active_entities,
                 .snapshot_positions = snapshot_positions,
                 .start_idx = i,
@@ -196,8 +224,8 @@ namespace soul {
         job::wait();
     }
 
-    void collision::update(registry& world, VoidArena* frame_arena) {
-        resolve_solids(world, frame_arena);
+    void collision::update(registry& world, event_bus& events, VoidArena* frame_arena) {
+        resolve_solids(world, events, frame_arena);
         resolve_world_bounds(world);
     }
 

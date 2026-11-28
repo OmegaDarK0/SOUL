@@ -31,23 +31,49 @@ namespace soul {
         }
 
         [[noreturn]] void assert_fail(const char* condition, const char* file, const int line) {
-            void_log_push(VOID_LOG_FATAL, file, line, "Assertion failed: %s", condition);
+            void_log_push(static_cast<VoidLogLevel>(log_level::fatal), file, line, "Assertion failed: %s", condition);
             void_log_flush();
             std::abort();
         }
     }
 
     namespace {
-        struct vessel_state {
+        struct state {
+            config cfg;
             memory_arenas arenas;
             VoidWindow* window = nullptr;
             registry world;
             asset_manager assets;
             frame_timer timer;
+            event_bus events;
         };
+
+        void spawn_default_camera(state& st) {
+            const entity cam = st.world.create_entity();
+            st.world.add_component(cam, viewport{ .ppu = st.cfg.ppu });
+            st.world.add_component(cam, transform{});
+        }
+
+        void setup_default_world(state& st) {
+            st.world.register_component<viewport>();
+            st.world.register_component<transform>();
+            st.world.register_component<text>();
+
+            st.world.set_context<cfg::window>({
+                .logic_width  = st.cfg.logic_width,
+                .logic_height = st.cfg.logic_height
+            });
+            st.world.set_context<cfg::physics>({
+                .world_width  = st.cfg.world_width,
+                .world_height = st.cfg.world_height
+            });
+            st.world.set_context<time_metrics>(st.timer.metrics());
+
+            spawn_default_camera(st);
+        }
     }
 
-    static vessel_state* s_state = nullptr;
+    static state* s_state = nullptr;
 
     vessel::vessel(const int argc, char* argv[], config config) {
         for (int i = 1; i < argc; ++i) {
@@ -67,81 +93,78 @@ namespace soul {
         if (root == nullptr) std::abort();
 
         constexpr uint64 header_margin = 4 * KiB;
-        SOUL_ASSERT(config.memory_size > header_margin * 4);
+        SOUL_ASSERT(config.memory_size > header_margin * 8);
         const uint64 usable = config.memory_size - header_margin;
         const uint64 frame_cap = config.frame_memory_size < usable / 8 ? config.frame_memory_size : usable / 8;
-        const uint64 engine_cap = (usable - frame_cap) / 3;
-        const uint64 level_cap = usable - frame_cap - engine_cap;
+        const uint64 remaining = usable - frame_cap;
+
+        const uint64 engine_cap = config.engine_memory_size > 0 ? config.engine_memory_size : (remaining * 25) / 100;
+        const uint64 world_cap  = config.world_memory_size  > 0 ? config.world_memory_size  : (remaining * 45) / 100;
+        const uint64 stage_cap  = config.stage_memory_size  > 0 ? config.stage_memory_size  : (remaining * 20) / 100;
+        SOUL_ASSERT(engine_cap + world_cap + stage_cap <= remaining);
 
         VoidArena* engine_arena = void_arena_suballoc(root, "ENGINE", engine_cap);
-        VoidArena* level_arena = void_arena_suballoc(root, "LEVEL",  level_cap);
-        VoidArena* frame_arena = void_arena_suballoc(root, "FRAME",  frame_cap);
-        SOUL_ASSERT(engine_arena != nullptr && level_arena != nullptr && frame_arena != nullptr);
+        VoidArena* world_arena  = void_arena_suballoc(root, "WORLD",  world_cap);
+        VoidArena* stage_arena  = void_arena_suballoc(root, "STAGE",  stage_cap);
+        VoidArena* frame_arena  = void_arena_suballoc(root, "FRAME",  frame_cap);
+        SOUL_ASSERT(engine_arena != nullptr && world_arena != nullptr && stage_arena != nullptr && frame_arena != nullptr);
 
-        void_memory_set_default_arena(level_arena);
+        void_memory_set_default_arena(engine_arena);
 
-        s_state = arena_make<vessel_state>(engine_arena);
+        s_state = arena_make<state>(engine_arena);
         SOUL_ASSERT(s_state != nullptr);
-        s_state->arenas = {.root = root, .engine = engine_arena, .level = level_arena, .frame = frame_arena};
+        s_state->cfg = config;
+        s_state->arenas = {
+            .root = root,
+            .engine = engine_arena,
+            .world = world_arena,
+            .stage = stage_arena,
+            .frame = frame_arena
+        };
 
-        if (config.grid_width == 0) {
-            config.grid_width = static_cast<uint32>(config.world_width / config.cell_size) + 2;
+        if (s_state->cfg.grid_width == 0) {
+            s_state->cfg.grid_width = static_cast<uint32>(s_state->cfg.world_width / s_state->cfg.cell_size) + 2;
         }
-        if (config.grid_height == 0) {
-            config.grid_height = static_cast<uint32>(config.world_height / config.cell_size) + 2;
+        if (s_state->cfg.grid_height == 0) {
+            s_state->cfg.grid_height = static_cast<uint32>(s_state->cfg.world_height / s_state->cfg.cell_size) + 2;
         }
 
-        s_state->world.init(config.max_entities, reinterpret_cast<arena *>(level_arena));
-        s_state->assets.init(config.max_assets, engine_arena);
-        scene::init(config.max_entities, config.grid_width, config.grid_height, config.cell_size, engine_arena);
-        collision::init(config.max_entities, engine_arena);
-        render::init(config.max_render_commands, engine_arena);
-        job::init(config.max_jobs, engine_arena);
+        s_state->events.init(s_state->cfg.max_events, reinterpret_cast<arena*>(engine_arena));
+        s_state->assets.init(s_state->cfg.max_assets, engine_arena);
+        scene::init(s_state->cfg.max_entities, s_state->cfg.grid_width, s_state->cfg.grid_height, s_state->cfg.cell_size, engine_arena);
+        collision::init(s_state->cfg.max_entities, engine_arena);
+        render::init(s_state->cfg.max_render_commands, engine_arena);
+        job::init(s_state->cfg.max_jobs, engine_arena);
 
         s_state->window = void_window_create(
-            config.title,
+            s_state->cfg.title,
             VOID_WINDOWPOS_CENTERED,
             VOID_WINDOWPOS_CENTERED,
-            config.window_width,
-            config.window_height,
-            static_cast<VoidWindowFlags>(config.win_flags),
-            static_cast<VoidRenderFlags>(config.rnd_flags)
+            s_state->cfg.window_width,
+            s_state->cfg.window_height,
+            static_cast<VoidWindowFlags>(s_state->cfg.win_flags),
+            static_cast<VoidRenderFlags>(s_state->cfg.rnd_flags)
         );
         SOUL_ASSERT(s_state->window != nullptr);
         void_render_set_logical_size(
             s_state->window,
-            static_cast<int>(config.logic_width),
-            static_cast<int>(config.logic_height)
+            static_cast<int>(s_state->cfg.logic_width),
+            static_cast<int>(s_state->cfg.logic_height)
         );
 
-        s_state->world.register_component<viewport>();
-        s_state->world.register_component<transform>();
-        s_state->world.register_component<text>();
+        s_state->timer.init(s_state->cfg.target_fps, s_state->cfg.dt_smoothing, s_state->cfg.max_dt, s_state->cfg.fixed_dt);
+        s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(world_arena));
+        setup_default_world(*s_state);
 
-        s_state->world.set_context<cfg::window>({
-            .logic_width  = config.logic_width,
-            .logic_height = config.logic_height
-        });
-        s_state->world.set_context<cfg::physics>({
-            .world_width  = config.world_width,
-            .world_height = config.world_height
-        });
-
-        const entity cam = s_state->world.create_entity();
-        s_state->world.add_component(cam, viewport{ .ppu = config.ppu });
-        s_state->world.add_component(cam, transform{});
-
-        s_state->timer.init(config.target_fps, config.dt_smoothing, config.max_dt, config.fixed_dt);
-
-        VOID_LOG_OK("SOUL initialized! (window: %" PRIu32 "x%" PRIu32 ", mem: %" PRIu64 " KiB)",
-                    config.window_width, config.window_height, config.memory_size / KiB);
+        SOUL_LOG_OK("SOUL initialized! (window: %" PRIu32 "x%" PRIu32 ", mem: %" PRIu64 " KiB)",
+                    s_state->cfg.window_width, s_state->cfg.window_height, s_state->cfg.memory_size / KiB);
     }
 
     vessel::~vessel() {
         job::exit();
         if (s_state != nullptr) {
             s_state->assets.exit();
-            VOID_LOG_INFO("SOUL exited.");
+            SOUL_LOG_INFO("SOUL exited.");
             void_log_flush();
             if (s_state->window != nullptr) {
                 void_window_destroy(s_state->window);
@@ -168,16 +191,55 @@ namespace soul {
         s_state->assets.release_texture(handle);
     }
 
-    const window *vessel::get_window() {
+    const window* vessel::get_window() {
         return s_state != nullptr ? reinterpret_cast<const window*>(s_state->window) : nullptr;
     }
 
-    arena *vessel::get_level_arena() {
-        return s_state != nullptr ? reinterpret_cast<arena*>(s_state->arenas.level) : nullptr;
+    arena* vessel::get_world_arena() {
+        return s_state != nullptr ? reinterpret_cast<arena*>(s_state->arenas.world) : nullptr;
     }
 
-    arena *vessel::get_frame_arena() {
+    arena* vessel::get_stage_arena() {
+        return s_state != nullptr ? reinterpret_cast<arena*>(s_state->arenas.stage) : nullptr;
+    }
+
+    arena* vessel::get_frame_arena() {
         return s_state != nullptr ? reinterpret_cast<arena*>(s_state->arenas.frame) : nullptr;
+    }
+
+    arena* vessel::create_arena(const char* name, const uint64 capacity, arena* parent) {
+        SOUL_ASSERT(s_state != nullptr);
+        VoidArena* target_parent = parent != nullptr ? reinterpret_cast<VoidArena*>(parent) : s_state->arenas.root;
+        VoidArena* created = void_arena_suballoc(target_parent, name, capacity);
+        SOUL_ASSERT(created != nullptr);
+        return reinterpret_cast<arena*>(created);
+    }
+
+    void vessel::reset_arena(arena* target) {
+        SOUL_ASSERT(target != nullptr);
+        void_arena_reset(reinterpret_cast<VoidArena*>(target));
+    }
+
+    void vessel::reset_stage() {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->events.clear();
+        s_state->world.clear_entities();
+        void_arena_reset(s_state->arenas.stage);
+        spawn_default_camera(*s_state);
+        SOUL_LOG_INFO("Stage reset (entities cleared & STAGE arena reset).");
+    }
+
+    void vessel::reset_world(const bool clear_subscribers) {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->events.clear();
+        if (clear_subscribers) {
+            s_state->events.clear_subscribers();
+        }
+        void_arena_reset(s_state->arenas.stage);
+        void_arena_reset(s_state->arenas.world);
+        s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(s_state->arenas.world));
+        setup_default_world(*s_state);
+        SOUL_LOG_INFO("World reset (WORLD & STAGE arenas reset).");
     }
 
     void vessel::print_memory() {
@@ -192,6 +254,11 @@ namespace soul {
     void vessel::set_target_fps(const uint32 fps) {
         SOUL_ASSERT(s_state != nullptr);
         s_state->timer.set_target_fps(fps);
+    }
+
+    event_bus& vessel::get_events() {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->events;
     }
 
     void vessel::run() const {
@@ -215,7 +282,9 @@ namespace soul {
             }
             physics::update(s_state->world, dt);
             scene::update(s_state->world);
-            collision::update(s_state->world, s_state->arenas.frame);
+            collision::update(s_state->world, s_state->events, s_state->arenas.frame);
+            s_state->events.dispatch(s_state->world);
+            s_state->world.flush_destroyed();
             camera::update(s_state->world);
             render::update(s_state->world, s_state->window, s_state->assets);
 

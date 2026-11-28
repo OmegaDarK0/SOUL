@@ -9,7 +9,8 @@ namespace soul {
     struct memory_arenas {
         VoidArena* root = nullptr;
         VoidArena* engine = nullptr;
-        VoidArena* level = nullptr;
+        VoidArena* world = nullptr;
+        VoidArena* stage = nullptr;
         VoidArena* frame = nullptr;
     };
 

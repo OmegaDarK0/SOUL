@@ -31,6 +31,7 @@ namespace soul {
         [[noreturn]] SOUL_API void assert_fail(const char* condition, const char* file, int line);
         SOUL_API component get_component_id_for_type(const char* type_name);
         SOUL_API uint32 get_context_id_for_type(const char* type_name);
+        SOUL_API event_type get_event_id_for_type(const char* type_name);
     }
 
     template <typename T>
@@ -49,6 +50,16 @@ namespace soul {
         static const uint32 id = internal::get_context_id_for_type(__FUNCSIG__);
 #else
         static const uint32 id = internal::get_context_id_for_type(__PRETTY_FUNCTION__);
+#endif
+        return id;
+    }
+
+    template <typename T>
+    event_type get_event_type() {
+#if defined(_MSC_VER)
+        static const event_type id = internal::get_event_id_for_type(__FUNCSIG__);
+#else
+        static const event_type id = internal::get_event_id_for_type(__PRETTY_FUNCTION__);
 #endif
         return id;
     }
@@ -85,6 +96,11 @@ namespace soul {
         [[nodiscard]] uint64 get_snapshot_size() const;
         void save_snapshot(void* dst) const;
         void load_snapshot(const void* src);
+
+        void queue_destroy(entity e);
+        [[nodiscard]] bool is_pending_destroy(entity e) const;
+        void flush_destroyed();
+        void clear_entities();
 
         template <typename T>
         void register_component() {
@@ -184,6 +200,54 @@ namespace soul {
         }
     };
 
+    class SOUL_API event_bus {
+        friend class vessel;
+
+        using erased_fn = void (*)();
+        using trampoline_fn = void (*)(registry& world, const void* payload, erased_fn fn);
+
+        struct impl;
+        impl* m_impl = nullptr;
+
+        void init(uint32 capacity, arena* target_arena = nullptr);
+
+        bool publish_raw(event_type type, const void* data, uint64 size);
+        void subscribe_raw(event_type type, trampoline_fn trampoline, erased_fn fn);
+        void unsubscribe_raw(event_type type, erased_fn fn);
+
+    public:
+        void dispatch(registry& world);
+        void clear_subscribers();
+
+        void clear();
+
+        template <typename T>
+        bool publish(const T& ev) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL events must be trivially copyable PODs.");
+            static_assert(sizeof(T) <= MAX_EVENT_PAYLOAD,
+                          "SOUL event exceeds MAX_EVENT_PAYLOAD (56 bytes).");
+            return publish_raw(get_event_type<T>(), &ev, sizeof(T));
+        }
+
+        template <typename T>
+        void subscribe(void (*callback)(registry&, const T&)) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL events must be trivially copyable PODs.");
+            static_assert(sizeof(T) <= MAX_EVENT_PAYLOAD,
+                          "SOUL event exceeds MAX_EVENT_PAYLOAD (56 bytes).");
+            constexpr trampoline_fn trampoline = [](registry& world, const void* payload, const erased_fn fn) {
+                reinterpret_cast<void (*)(registry&, const T&)>(fn)(world, *static_cast<const T*>(payload));
+            };
+            subscribe_raw(get_event_type<T>(), trampoline, reinterpret_cast<erased_fn>(callback));
+        }
+
+        template <typename T>
+        void unsubscribe(void (*callback)(registry&, const T&)) {
+            unsubscribe_raw(get_event_type<T>(), reinterpret_cast<erased_fn>(callback));
+        }
+    };
+
     class SOUL_API clock {
         uint64 m_start = 0;
 
@@ -199,6 +263,9 @@ namespace soul {
         const char* title = "SOUL ENGINE";
 
         uint64 memory_size = 4 * MiB;
+        uint64 engine_memory_size = 0;
+        uint64 world_memory_size = 0;
+        uint64 stage_memory_size = 0;
         uint64 frame_memory_size = 256 * KiB;
 
         uint32 window_width = 1280;
@@ -225,6 +292,8 @@ namespace soul {
         float dt_smoothing = 0.0f;
         float max_dt = 0.05f;
         float fixed_dt = 1.0f / 60.0f;
+
+        uint32 max_events = 512;
     };
 
     using vessel_update_fn = void (*)(registry& world, float dt);
@@ -243,12 +312,21 @@ namespace soul {
         static asset load_texture(const char* name);
         static void release_texture(asset handle);
         static const window* get_window();
-        static arena* get_level_arena();
-        static arena* get_frame_arena();
         static void print_memory();
 
         static void set_time_scale(float scale);
         static void set_target_fps(uint32 fps);
+
+        static event_bus& get_events();
+
+        static arena* get_world_arena();
+        static arena* get_stage_arena();
+        static arena* get_frame_arena();
+        static arena* create_arena(const char* name, uint64 capacity, arena* parent = nullptr);
+        static void reset_arena(arena* target);
+
+        static void reset_stage();
+        static void reset_world(bool clear_subscribers = false);
 
         void set_update(const vessel_update_fn func) { m_update = func; }
         void run() const;

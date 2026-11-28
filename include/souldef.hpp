@@ -23,6 +23,12 @@ namespace soul {
     inline constexpr uint32 MAX_CONTEXTS = 32;
     inline constexpr entity NULL_ENTITY = 0xFFFFFFFFu;
 
+    using event_type = uint16;
+
+    inline constexpr uint32 MAX_EVENT_TYPES = 64;
+    inline constexpr uint32 MAX_EVENT_SUBSCRIBERS = 16;
+    inline constexpr uint64 MAX_EVENT_PAYLOAD = 56;
+
     // IEC Standards
 #undef KiB
     inline constexpr uint64 KiB = 1024ULL;

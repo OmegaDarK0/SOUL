@@ -72,6 +72,22 @@ static void update_fps_hud(registry& world) {
 // GAME 1: SANDBOX
 // ============================================================================
 
+static void on_sandbox_collision(registry& world, const collision_event& ev) {
+    const bool a_is_player = world.has_component<controller::player>(ev.a);
+    const bool b_is_player = world.has_component<controller::player>(ev.b);
+    if (!a_is_player && !b_is_player) return;
+
+    const entity player = a_is_player ? ev.a : ev.b;
+    auto& spr = world.get_component<sprite>(player);
+    if (ev.is_trigger) {
+        const entity zone = a_is_player ? ev.b : ev.a;
+        world.queue_destroy(zone);
+        spr.tint = {.r = 0.2f, .g = 0.9f, .b = 0.4f, .a = 1.0f};
+    } else {
+        spr.tint = {.r = 0.9f, .g = 0.2f, .b = 0.2f, .a = 1.0f};
+    }
+}
+
 static void game_sandbox_init(registry& world) {
     SOUL_LOG_INFO("[GAME] Loading 'Sandbox'...");
 
@@ -105,6 +121,17 @@ static void game_sandbox_init(registry& world) {
         .dimension = {.x = 1.0f, .y = 3.0f}
     });
     world.add_component(wall2, body{ .imass = 0.0f, .bounciness = 1.0f });
+
+    const entity zone = world.create_entity();
+    world.add_component(zone, transform{ .position = {.x = -3.0f, .y = 0.0f, .z = -1.0f} });
+    world.add_component(zone, size{ .dimension = {.x = 2.0f, .y = 2.0f} });
+    world.add_component(zone, sprite{
+        .tint = {.r = 0.2f, .g = 0.9f, .b = 0.4f, .a = 0.35f},
+        .dimension = {.x = 2.0f, .y = 2.0f}
+    });
+    world.add_component(zone, body{ .imass = 0.0f, .bounciness = 0.0f, .is_ghost = true });
+
+    vessel::get_events().subscribe<collision_event>(on_sandbox_collision);
 }
 
 static void game_sandbox_update(registry& world, const float dt) {
