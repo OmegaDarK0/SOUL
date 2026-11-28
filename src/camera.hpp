@@ -1,7 +1,7 @@
 #ifndef SOUL_CAMERA_HPP
 #define SOUL_CAMERA_HPP
 
-#include "ecs.hpp"
+#include "soul.hpp"
 
 namespace soul {
 

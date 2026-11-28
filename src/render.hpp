@@ -1,7 +1,8 @@
 #ifndef SOUL_RENDER_HPP
 #define SOUL_RENDER_HPP
 
-#include "ecs.hpp"
+#include "void.h"
+#include "soul.hpp"
 #include "asset.hpp"
 
 namespace soul {
@@ -15,6 +16,7 @@ namespace soul {
                                float view_x, float view_y, float view_ppu,
                                float center_x, float center_y);
         static void update(registry& world, const VoidWindow* window, const asset_manager& assets);
+        static void draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets);
     };
 
 }

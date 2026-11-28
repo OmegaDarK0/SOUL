@@ -1,10 +1,10 @@
-#include <cstdio>
 #include <cstdlib>
-#include <cstdarg>
-#include <cstring>
 #include "void.h"
 #include "soul.hpp"
+#include "components.hpp"
 #include "memory.hpp"
+#include "asset.hpp"
+#include "time.hpp"
 #include "input.hpp"
 #include "physics.hpp"
 #include "scene.hpp"
@@ -38,17 +38,18 @@ namespace soul {
     }
 
     namespace {
-        struct engine_state {
+        struct vessel_state {
             memory_arenas arenas;
             VoidWindow* window = nullptr;
             registry world;
             asset_manager assets;
+            frame_timer timer;
         };
     }
 
-    static engine_state* s_state = nullptr;
+    static vessel_state* s_state = nullptr;
 
-    engine::engine(const int argc, char* argv[], engine_config config) {
+    vessel::vessel(const int argc, char* argv[], config config) {
         for (int i = 1; i < argc; ++i) {
             if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
                 config.window_width = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
@@ -79,7 +80,7 @@ namespace soul {
 
         void_memory_set_default_arena(level_arena);
 
-        s_state = arena_make<engine_state>(engine_arena);
+        s_state = arena_make<vessel_state>(engine_arena);
         SOUL_ASSERT(s_state != nullptr);
         s_state->arenas = {.root = root, .engine = engine_arena, .level = level_arena, .frame = frame_arena};
 
@@ -115,12 +116,13 @@ namespace soul {
 
         s_state->world.register_component<viewport>();
         s_state->world.register_component<transform>();
+        s_state->world.register_component<text>();
 
-        s_state->world.set_context<config::window>({
+        s_state->world.set_context<cfg::window>({
             .logic_width  = config.logic_width,
             .logic_height = config.logic_height
         });
-        s_state->world.set_context<config::physics>({
+        s_state->world.set_context<cfg::physics>({
             .world_width  = config.world_width,
             .world_height = config.world_height
         });
@@ -129,11 +131,13 @@ namespace soul {
         s_state->world.add_component(cam, viewport{ .ppu = config.ppu });
         s_state->world.add_component(cam, transform{});
 
+        s_state->timer.init(config.target_fps, config.dt_smoothing, config.max_dt, config.fixed_dt);
+
         VOID_LOG_OK("SOUL initialized! (window: %" PRIu32 "x%" PRIu32 ", mem: %" PRIu64 " KiB)",
                     config.window_width, config.window_height, config.memory_size / KiB);
     }
 
-    engine::~engine() {
+    vessel::~vessel() {
         job::exit();
         if (s_state != nullptr) {
             s_state->assets.exit();
@@ -149,45 +153,55 @@ namespace soul {
         void_exit();
     }
 
-    registry& engine::get_world() {
+    registry& vessel::get_world() {
         SOUL_ASSERT(s_state != nullptr);
         return s_state->world;
     }
 
-    asset engine::load_texture(const char* name) {
+    asset vessel::load_texture(const char* name) {
         SOUL_ASSERT(s_state != nullptr);
         return s_state->assets.load_texture(s_state->window, name);
     }
 
-    void engine::release_texture(const asset handle) {
+    void vessel::release_texture(const asset handle) {
         SOUL_ASSERT(s_state != nullptr);
         s_state->assets.release_texture(handle);
     }
 
-    const window *engine::get_window() {
+    const window *vessel::get_window() {
         return s_state != nullptr ? reinterpret_cast<const window*>(s_state->window) : nullptr;
     }
 
-    arena *engine::get_level_arena() {
+    arena *vessel::get_level_arena() {
         return s_state != nullptr ? reinterpret_cast<arena*>(s_state->arenas.level) : nullptr;
     }
 
-    arena *engine::get_frame_arena() {
+    arena *vessel::get_frame_arena() {
         return s_state != nullptr ? reinterpret_cast<arena*>(s_state->arenas.frame) : nullptr;
     }
 
-    void engine::print_memory() {
+    void vessel::print_memory() {
         void_memory_print();
     }
 
-    void engine::run() const {
+    void vessel::set_time_scale(const float scale) {
         SOUL_ASSERT(s_state != nullptr);
+        s_state->timer.set_time_scale(scale);
+    }
+
+    void vessel::set_target_fps(const uint32 fps) {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->timer.set_target_fps(fps);
+    }
+
+    void vessel::run() const {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->timer.reset();
 
         while (void_window_is_running(s_state->window) && !void_window_should_close(s_state->window)) {
-            float dt = void_time_get_delta();
-            if (dt > 0.05f) dt = 0.05f;
+            const float dt = s_state->timer.tick();
+            s_state->world.set_context<time_metrics>(s_state->timer.metrics());
 
-            void_input_begin_frame();
             void_window_poll_events(s_state->window);
 
             if (void_window_should_close(s_state->window) || void_input_is_key_just_pressed(VOID_KEY_ESCAPE)) {
@@ -196,8 +210,8 @@ namespace soul {
             }
 
             input::update(s_state->world);
-            if (m_game_update != nullptr) {
-                m_game_update(s_state->world, dt);
+            if (m_update != nullptr) {
+                m_update(s_state->world, dt);
             }
             physics::update(s_state->world, dt);
             scene::update(s_state->world);

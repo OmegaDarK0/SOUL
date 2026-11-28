@@ -1,5 +1,5 @@
-#include "camera.hpp"
 #include "components.hpp"
+#include "camera.hpp"
 
 namespace soul {
 

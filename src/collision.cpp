@@ -1,7 +1,8 @@
 #include "collision.hpp"
+#include "components.hpp"
+#include "memory.hpp"
 #include "scene.hpp"
 #include "job.hpp"
-#include "memory.hpp"
 #include "utils.hpp"
 
 namespace soul {
@@ -25,7 +26,7 @@ namespace soul {
         SOUL_ASSERT(s_active_entities != nullptr);
     }
 
-    static void collision_worker_task(void* user_data) {
+    static void collision_worker_task(const void* user_data) {
         const auto* data  = static_cast<const collision_job_data*>(user_data);
         registry& world = *data->world;
 
@@ -105,7 +106,7 @@ namespace soul {
     }
 
     void collision::resolve_world_bounds(registry& world) {
-        const auto [world_width, world_height] = world.get_context<config::physics>();
+        const auto [world_width, world_height] = world.get_context<cfg::physics>();
         const float half_world_w = world_width * 0.5f;
         const float half_world_h = world_height * 0.5f;
         const float world_min_x  = -half_world_w;
@@ -189,7 +190,7 @@ namespace soul {
                 .start_idx = i,
                 .end_idx = end
             };
-            job::dispatch(collision_worker_task, &jobs[jobs_dispatched]);
+            job::dispatch(reinterpret_cast<job_function>(collision_worker_task), &jobs[jobs_dispatched]);
             jobs_dispatched++;
         }
         job::wait();

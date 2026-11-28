@@ -1,4 +1,3 @@
-#include <cstdlib>
 #include <cstring>
 #include "asset.hpp"
 #include "memory.hpp"
@@ -6,11 +5,11 @@
 namespace soul {
 
     void asset_manager::init(const uint32 max_assets, VoidArena* arena) {
-        VOID_ASSERT(max_assets > 1);
+        SOUL_ASSERT(max_assets > 1);
         m_max_assets  = max_assets;
         m_assets = arena_make_array<texture_asset>(max_assets, arena);
         m_free_indices = arena_make_array<uint32>(max_assets, arena);
-        VOID_ASSERT(m_assets != nullptr && m_free_indices != nullptr);
+        SOUL_ASSERT(m_assets != nullptr && m_free_indices != nullptr);
 
         m_assets[0] = {};
         for (uint32 i = 1; i < m_max_assets; ++i) {
@@ -50,13 +49,13 @@ namespace soul {
         }
 
         if (m_free_count == 0) {
-            VOID_LOG_ERROR("[ASSET] Max texture capacity reached (%u).", m_max_assets - 1);
+            SOUL_LOG_ERROR("[ASSET] Max texture capacity reached (%u).", m_max_assets - 1);
             return {};
         }
 
         VoidTexture* loaded = void_texture_load(window, name);
         if (loaded == nullptr) {
-            VOID_LOG_WARN("[ASSET] Failed to load texture: %s", name);
+            SOUL_LOG_WARN("[ASSET] Failed to load texture: %s", name);
             return {};
         }
 

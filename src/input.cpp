@@ -1,4 +1,3 @@
-#include "void.h"
 #include "input.hpp"
 #include "components.hpp"
 

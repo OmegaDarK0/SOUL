@@ -1,6 +1,7 @@
 #ifndef SOUL_HPP
 #define SOUL_HPP
 
+#include <type_traits>
 #include "souldef.hpp"
 
 #if defined(_WIN32) || defined(__CYGWIN__)
@@ -24,15 +25,177 @@
 
 namespace soul {
 
-    class registry;
-
     namespace internal {
         SOUL_API void* arena_alloc(arena* target, uint64 size, uint32 alignment);
         SOUL_API void log_push(log_level level, const char* file, int line, const char* fmt, ...);
         [[noreturn]] SOUL_API void assert_fail(const char* condition, const char* file, int line);
+        SOUL_API component get_component_id_for_type(const char* type_name);
+        SOUL_API uint32 get_context_id_for_type(const char* type_name);
     }
 
-    struct engine_config {
+    template <typename T>
+    component get_component_type() {
+#if defined(_MSC_VER)
+        static const component type = internal::get_component_id_for_type(__FUNCSIG__);
+#else
+        static const component type = internal::get_component_id_for_type(__PRETTY_FUNCTION__);
+#endif
+        return type;
+    }
+
+    template <typename T>
+    uint32 get_context_type_id() {
+#if defined(_MSC_VER)
+        static const uint32 id = internal::get_context_id_for_type(__FUNCSIG__);
+#else
+        static const uint32 id = internal::get_context_id_for_type(__PRETTY_FUNCTION__);
+#endif
+        return id;
+    }
+
+    class SOUL_API registry {
+        friend class vessel;
+
+        struct impl;
+        impl* m_impl = nullptr;
+
+        void init(uint32 max_entities, arena* target_arena = nullptr);
+
+        void register_component_raw(component type, uint64 elem_size, uint32 elem_align);
+        void add_component_raw(entity e, component type, const void* data);
+        void remove_component_raw(entity e, component type);
+        [[nodiscard]] void* get_component_raw(entity e, component type);
+        [[nodiscard]] const void* get_component_raw(entity e, component type) const;
+        [[nodiscard]] bool has_component_raw(entity e, component type) const;
+
+        void set_context_raw(uint32 id, const void* data, uint64 size, uint32 align, bool snapshottable);
+        [[nodiscard]] bool has_context_raw(uint32 id) const;
+        [[nodiscard]] void* get_context_raw(uint32 id);
+        [[nodiscard]] const void* get_context_raw(uint32 id) const;
+
+        [[nodiscard]] const signature* get_signatures_raw() const;
+        [[nodiscard]] uint32 get_max_entities_raw() const;
+
+    public:
+        [[nodiscard]] entity create_entity();
+        void destroy_entity(entity e);
+        [[nodiscard]] bool is_alive(entity e) const;
+        [[nodiscard]] uint32 get_alive_count() const;
+
+        [[nodiscard]] uint64 get_snapshot_size() const;
+        void save_snapshot(void* dst) const;
+        void load_snapshot(const void* src);
+
+        template <typename T>
+        void register_component() {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL ECS components must be trivially copyable PODs.");
+            register_component_raw(get_component_type<T>(), sizeof(T), static_cast<uint32>(alignof(T)));
+        }
+
+        template <typename T>
+        void add_component(const entity e, const T& comp) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL ECS components must be trivially copyable PODs.");
+            add_component_raw(e, get_component_type<T>(), &comp);
+        }
+
+        template <typename T>
+        void remove_component(const entity e) {
+            remove_component_raw(e, get_component_type<T>());
+        }
+
+        template <typename T>
+        [[nodiscard]] T& get_component(const entity e) {
+            return *static_cast<T*>(get_component_raw(e, get_component_type<T>()));
+        }
+
+        template <typename T>
+        [[nodiscard]] const T& get_component(const entity e) const {
+            return *static_cast<const T*>(get_component_raw(e, get_component_type<T>()));
+        }
+
+        template <typename T>
+        [[nodiscard]] bool has_component(const entity e) const {
+            return has_component_raw(e, get_component_type<T>());
+        }
+
+        template <typename T>
+        void set_context(const T& data, const bool snapshottable = false) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL registry contexts must be trivially copyable.");
+            set_context_raw(get_context_type_id<T>(), &data, sizeof(T), static_cast<uint32>(alignof(T)), snapshottable);
+        }
+
+        template <typename T>
+        [[nodiscard]] bool has_context() const {
+            return has_context_raw(get_context_type_id<T>());
+        }
+
+        template <typename T>
+        [[nodiscard]] T& get_context() {
+            return *static_cast<T*>(get_context_raw(get_context_type_id<T>()));
+        }
+
+        template <typename T>
+        [[nodiscard]] const T& get_context() const {
+            return *static_cast<const T*>(get_context_raw(get_context_type_id<T>()));
+        }
+
+        template <typename...>
+        class view {
+            const signature* m_signatures;
+            uint32 m_max_entities;
+            signature m_mask;
+
+        public:
+            view(const signature* sigs, const uint32 max_e, const signature mask)
+                : m_signatures(sigs), m_max_entities(max_e), m_mask(mask) {}
+
+            struct iterator {
+                const signature* signatures;
+                uint32 max_entities;
+                signature mask;
+                entity current;
+
+                iterator(const signature* sigs, const uint32 max_e, const signature m, const entity start)
+                    : signatures(sigs), max_entities(max_e), mask(m), current(start) {
+                    while (current < max_entities && (signatures[current] & mask) != mask) ++current;
+                }
+
+                entity operator*() const { return current; }
+                iterator& operator++() {
+                    ++current;
+                    while (current < max_entities && (signatures[current] & mask) != mask) ++current;
+                    return *this;
+                }
+                bool operator!=(const iterator& other) const { return current != other.current; }
+            };
+
+            iterator begin() const { return iterator(m_signatures, m_max_entities, m_mask, 0); }
+            iterator end() const { return iterator(m_signatures, m_max_entities, m_mask, m_max_entities); }
+        };
+
+        template <typename... ComponentTypes>
+        [[nodiscard]] view<ComponentTypes...> get_view() const {
+            signature mask = 0;
+            ((mask |= signature{1ULL} << get_component_type<ComponentTypes>()), ...);
+            return view<ComponentTypes...>(get_signatures_raw(), get_max_entities_raw(), mask);
+        }
+    };
+
+    class SOUL_API clock {
+        uint64 m_start = 0;
+
+    public:
+        clock();
+
+        void reset();
+        double restart();
+        [[nodiscard]] double elapsed() const;
+    };
+
+    struct config {
         const char* title = "SOUL ENGINE";
 
         uint64 memory_size = 4 * MiB;
@@ -56,20 +219,25 @@ namespace soul {
 
         uint32 grid_width = 0;
         uint32 grid_height = 0;
-        float  cell_size = 2.0f;
+        float cell_size = 2.0f;
+
+        uint32 target_fps = 0;
+        float dt_smoothing = 0.0f;
+        float max_dt = 0.05f;
+        float fixed_dt = 1.0f / 60.0f;
     };
 
-    using game_update_fn = void (*)(registry& world, float dt);
+    using vessel_update_fn = void (*)(registry& world, float dt);
 
-    class SOUL_API engine {
-        game_update_fn m_game_update = nullptr;
+    class SOUL_API vessel {
+        vessel_update_fn m_update = nullptr;
 
     public:
-        engine(int argc, char* argv[], engine_config config);
-        ~engine();
+        vessel(int argc, char* argv[], config config);
+        ~vessel();
 
-        engine(const engine&) = delete;
-        engine& operator=(const engine&) = delete;
+        vessel(const vessel&) = delete;
+        vessel& operator=(const vessel&) = delete;
 
         static registry& get_world();
         static asset load_texture(const char* name);
@@ -79,11 +247,14 @@ namespace soul {
         static arena* get_frame_arena();
         static void print_memory();
 
-        void set_game_update(const game_update_fn func) { m_game_update = func; }
+        static void set_time_scale(float scale);
+        static void set_target_fps(uint32 fps);
+
+        void set_update(const vessel_update_fn func) { m_update = func; }
         void run() const;
     };
 
-    inline engine init(const int argc, char* argv[], const engine_config& config = {}) {
+    inline vessel init(const int argc, char* argv[], const config& config = {}) {
         return {argc, argv, config};
     }
 

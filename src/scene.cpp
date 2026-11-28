@@ -26,7 +26,7 @@ namespace soul {
         s_entries = arena_make_array<spatial_entry>(s_max_entries, arena);
         s_cell_starts = arena_make_array<uint32>(max_cells, arena);
         s_cell_counts = arena_make_array<uint32>(max_cells, arena);
-        VOID_ASSERT(s_entries != nullptr && s_cell_starts != nullptr && s_cell_counts != nullptr);
+        SOUL_ASSERT(s_entries != nullptr && s_cell_starts != nullptr && s_cell_counts != nullptr);
     }
 
     void scene::get_cell_range(const vec3f& pos, const vec3f& scale, const size& s,

@@ -2,7 +2,6 @@
 #define SOUL_UTILS_HPP
 
 #include <algorithm>
-#include "components.hpp"
 
 namespace soul::utils {
 

@@ -2,7 +2,7 @@
 #define SOUL_SCENE_HPP
 
 #include "void.h"
-#include "ecs.hpp"
+#include "soul.hpp"
 #include "components.hpp"
 
 namespace soul {

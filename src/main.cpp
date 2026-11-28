@@ -1,8 +1,6 @@
-#include <cmath>
 #include <cstdlib>
-#include <cstring>
 #include <ctime>
-#include "ecs.hpp"
+#include "soul.hpp"
 #include "components.hpp"
 
 using namespace soul;
@@ -36,6 +34,38 @@ static void spawn_wall(registry& world, const float x, const float y, const floa
         .dimension = {.x = w, .y = h}
     });
     world.add_component(wall, body{ .imass = 0.0f, .bounciness = 1.0f });
+}
+
+namespace {
+    struct hud_fps {};
+}
+
+static void setup_fps_hud(registry& world) {
+    const asset font_tex = vessel::load_texture("assets/bitmap.png");
+
+    const entity hud = world.create_entity();
+    world.add_component(hud, hud_fps{});
+    world.add_component(hud, transform{
+        .position = {.x = 12.0f, .y = 12.0f, .z = 100.0f}
+    });
+
+    text fps_text{
+        .font = { .texture = font_tex },
+        .tint = {.r = 0.0f, .g = 1.0f, .b = 0.4f, .a = 1.0f},
+        .scale = 2.0f,
+        .letter_spacing = 0.5f,
+        .screen_space = true
+    };
+    fps_text.set("FPS: --");
+    world.add_component(hud, fps_text);
+}
+
+static void update_fps_hud(registry& world) {
+    const auto& tm = world.get_context<time_metrics>();
+    for (const entity e : world.get_view<hud_fps, text>()) {
+        world.get_component<text>(e).format("FPS: %.0f (%.2f ms)\nFrames: %" PRIu64,
+                                            tm.fps, tm.frame_ms, tm.frame_count);
+    }
 }
 
 // ============================================================================
@@ -79,6 +109,7 @@ static void game_sandbox_init(registry& world) {
 
 static void game_sandbox_update(registry& world, const float dt) {
     (void)dt;
+    update_fps_hud(world);
     for (const entity e : world.get_view<sprite, transform, body>()) {
         if (world.has_component<controller::player>(e)) continue;
         auto& spr = world.get_component<sprite>(e);
@@ -101,7 +132,7 @@ static void game_kinetik_init(registry& world) {
     spawn_wall(world, -6.0f,  0.0f,  1.0f, 9.0f); // Left
     spawn_wall(world,  6.0f,  0.0f,  1.0f, 9.0f); // Right
 
-    const auto rand_unit = []() {
+    const auto rand_unit = [] {
         return static_cast<float>(std::rand() % 100) / 100.0f;
     };
 
@@ -123,6 +154,7 @@ static void game_kinetik_init(registry& world) {
 }
 
 static void game_kinetik_update(registry& world, const float dt) {
+    update_fps_hud(world);
     for (const entity box : world.get_view<transform, velocity>()) {
         const auto& trans = world.get_component<transform>(box);
         auto&[direction, speed] = world.get_component<velocity>(box);
@@ -173,6 +205,7 @@ static void game_survival_init(registry& world) {
 }
 
 static void game_survival_update(registry& world, const float dt) {
+    update_fps_hud(world);
     vec3f player_pos = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
     for (const entity p : world.get_view<controller::player, transform>()) {
         player_pos = world.get_component<transform>(p).position;
@@ -205,7 +238,7 @@ static void game_survival_update(registry& world, const float dt) {
 // ============================================================================
 
 int main(const int argc, char* argv[]) {
-    auto app = init(argc, argv, {
+    auto vessel = init(argc, argv, {
         .memory_size = 2 * MiB,
         .window_width = 1920,
         .window_height = 1080,
@@ -213,28 +246,30 @@ int main(const int argc, char* argv[]) {
         .max_render_commands = 1024
     });
 
-    registry& world = engine::get_world();
+    registry& world = vessel::get_world();
     world.register_component<velocity>();
     world.register_component<body>();
     world.register_component<size>();
     world.register_component<sprite>();
     world.register_component<controller::player>();
+    world.register_component<hud_fps>();
 
     setup_world_backgrounds(world);
+    setup_fps_hud(world);
 
     bool game_launched = false;
     if (argc > 1) {
         if (std::strcmp(argv[1], "sandbox") == 0) {
             game_sandbox_init(world);
-            app.set_game_update(game_sandbox_update);
+            vessel.set_update(game_sandbox_update);
             game_launched = true;
         } else if (std::strcmp(argv[1], "kinetik") == 0) {
             game_kinetik_init(world);
-            app.set_game_update(game_kinetik_update);
+            vessel.set_update(game_kinetik_update);
             game_launched = true;
         } else if (std::strcmp(argv[1], "survival") == 0) {
             game_survival_init(world);
-            app.set_game_update(game_survival_update);
+            vessel.set_update(game_survival_update);
             game_launched = true;
         } else {
             SOUL_LOG_WARN("Unknown game: %s", argv[1]);
@@ -245,13 +280,13 @@ int main(const int argc, char* argv[]) {
         SOUL_LOG_INFO("Usage: %s [sandbox] [kinetik] [survival]", argv[0]);
         SOUL_LOG_INFO("No valid argument provided. Launching 'Sandbox' by default.");
         game_sandbox_init(world);
-        app.set_game_update(game_sandbox_update);
+        vessel.set_update(game_sandbox_update);
     }
 
 #ifndef NDEBUG
-    engine::print_memory();
+    vessel::print_memory();
 #endif
 
-    app.run();
+    vessel.run();
     return 0;
 }

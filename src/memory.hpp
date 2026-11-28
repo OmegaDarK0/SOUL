@@ -1,9 +1,8 @@
 #ifndef SOUL_MEMORY_HPP
 #define SOUL_MEMORY_HPP
 
-#include <cstdlib>
-#include <utility>
 #include <new>
+#include <utility>
 
 namespace soul {
 
@@ -37,13 +36,13 @@ namespace soul {
     }
 
     template <typename T>
-    [[nodiscard]] T* arena_make_array(const size_t count, VoidArena* arena = nullptr) {
+    [[nodiscard]] T* arena_make_array(const std::size_t count, VoidArena* arena = nullptr) {
         if (count == 0) return nullptr;
         void* ptr = void_arena_alloc(arena, static_cast<uint64>(count) * sizeof(T), static_cast<uint32>(alignof(T)));
         if (ptr == nullptr) return nullptr;
         auto* arr = static_cast<T*>(ptr);
         if constexpr (!std::is_trivially_default_constructible_v<T>) {
-            for (size_t i = 0; i < count; ++i) {
+            for (std::size_t i = 0; i < count; ++i) {
                 new (&arr[i]) T();
             }
         }

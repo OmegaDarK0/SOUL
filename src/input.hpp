@@ -1,7 +1,8 @@
 #ifndef SOUL_INPUT_HPP
 #define SOUL_INPUT_HPP
 
-#include "ecs.hpp"
+#include "void.h"
+#include "soul.hpp"
 
 namespace soul {
 

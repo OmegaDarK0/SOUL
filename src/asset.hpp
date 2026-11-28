@@ -2,7 +2,7 @@
 #define SOUL_ASSET_HPP
 
 #include "void.h"
-#include "souldef.hpp"
+#include "soul.hpp"
 
 namespace soul {
 

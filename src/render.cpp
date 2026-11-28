@@ -1,13 +1,21 @@
+#include <algorithm>
 #include "render.hpp"
+#include "components.hpp"
+#include "memory.hpp"
 #include "scene.hpp"
 #include "input.hpp"
-#include "memory.hpp"
 #include "utils.hpp"
 
 namespace soul {
 
     namespace {
+        enum class render_kind : uint8 {
+            sprite = 0,
+            text = 1
+        };
+
         struct render_command {
+            render_kind kind = render_kind::sprite;
             float x = 0.0f, y = 0.0f, z = 0.0f;
             float w = 0.0f, h = 0.0f;
             float pivot_x = 0.5f, pivot_y = 0.5f;
@@ -15,7 +23,71 @@ namespace soul {
             color_u8 tint = {};
             asset texture = {};
             VoidFlipMode flip = VOID_FLIP_NONE;
+            const text* text_ptr = nullptr;
         };
+
+        float measure_line_width(const char* line_start, const text& txt, const float scale_x) {
+            uint32 count = 0;
+            while (line_start[count] != '\0' && line_start[count] != '\n') {
+                ++count;
+            }
+            if (count == 0) return 0.0f;
+            const float glyph_w = static_cast<float>(txt.font.glyph_width) * scale_x;
+            const float spacing = txt.letter_spacing * scale_x;
+            return static_cast<float>(count) * glyph_w + static_cast<float>(count - 1) * spacing;
+        }
+
+        void draw_text_command(const VoidWindow* window, const asset_manager& assets, const render_command& cmd) {
+            const text* txt = cmd.text_ptr;
+            if (txt == nullptr || !txt->visible || txt->content[0] == '\0' || txt->font.columns == 0) return;
+
+            const VoidTexture* texture = assets.get_texture(txt->font.texture);
+            if (texture == nullptr) return;
+
+            const float scale_x = cmd.w;
+            const float scale_y = cmd.h;
+            const float glyph_w = static_cast<float>(txt->font.glyph_width) * scale_x;
+            const float glyph_h = static_cast<float>(txt->font.glyph_height) * scale_y;
+            const float step_x  = glyph_w + txt->letter_spacing * scale_x;
+            const float step_y  = glyph_h + txt->line_spacing * scale_y;
+
+            auto compute_line_x = [&](const char* line_ptr) -> float {
+                if (txt->align == text_align::left) return cmd.x;
+                const float line_w = measure_line_width(line_ptr, *txt, scale_x);
+                return txt->align == text_align::center ? cmd.x - line_w * 0.5f : cmd.x - line_w;
+            };
+
+            void_texture_set_color(texture, cmd.tint.r, cmd.tint.g, cmd.tint.b);
+            void_texture_set_alpha(texture, cmd.tint.a);
+
+            float cursor_x = compute_line_x(txt->content);
+            float cursor_y = cmd.y;
+
+            for (uint32 i = 0; i < text::MAX_LENGTH && txt->content[i] != '\0'; ++i) {
+                const auto ch = static_cast<uint8>(txt->content[i]);
+
+                if (ch == '\n') {
+                    cursor_y += step_y;
+                    cursor_x = compute_line_x(&txt->content[i + 1]);
+                    continue;
+                }
+
+                if (ch >= txt->font.first_char && ch <= txt->font.last_char) {
+                    const auto idx = static_cast<uint32>(ch - txt->font.first_char);
+                    const int src_x = static_cast<int>(idx % txt->font.columns * txt->font.glyph_width);
+                    const int src_y = static_cast<int>(idx / txt->font.columns * txt->font.glyph_height);
+
+                    void_texture_draw_ex(window, texture,
+                                         src_x, src_y,
+                                         static_cast<int>(txt->font.glyph_width),
+                                         static_cast<int>(txt->font.glyph_height),
+                                         cursor_x, cursor_y, glyph_w, glyph_h,
+                                         0.0, nullptr, VOID_FLIP_NONE);
+                }
+
+                cursor_x += step_x;
+            }
+        }
     }
 
     static render_command* s_render_queue = nullptr;
@@ -56,6 +128,25 @@ namespace soul {
             };
         }
 
+        for (const entity e : world.get_view<text, transform>()) {
+            if (cmd_count >= s_max_render_commands) break;
+
+            const auto& txt = world.get_component<text>(e);
+            if (!txt.visible || txt.screen_space || txt.content[0] == '\0') continue;
+
+            const auto&[position, rotation, scale] = world.get_component<transform>(e);
+            const float screen_x = (position.x + txt.offset.x - view_x) * view_ppu + center_x;
+            const float screen_y = (position.y + txt.offset.y - view_y) * view_ppu + center_y;
+
+            s_render_queue[cmd_count++] = {
+                .kind = render_kind::text,
+                .x = screen_x, .y = screen_y, .z = position.z,
+                .w = txt.scale * scale.x, .h = txt.scale * scale.y,
+                .tint = utils::to_u8(txt.tint),
+                .text_ptr = &txt
+            };
+        }
+
         std::stable_sort(s_render_queue, s_render_queue + cmd_count,
                          [](const render_command& a, const render_command& b) {
                              return a.z < b.z;
@@ -63,6 +154,11 @@ namespace soul {
 
         for (uint32 i = 0; i < cmd_count; ++i) {
             const auto& cmd = s_render_queue[i];
+            if (cmd.kind == render_kind::text) {
+                draw_text_command(window, assets, cmd);
+                continue;
+            }
+
             if (const VoidTexture* texture = assets.get_texture(cmd.texture)) {
                 const int tex_w = void_texture_get_width(texture);
                 const int tex_h = void_texture_get_height(texture);
@@ -78,6 +174,40 @@ namespace soul {
                 void_render_rect(window, cmd.x, cmd.y, cmd.w, cmd.h,
                                  cmd.tint.r, cmd.tint.g, cmd.tint.b, cmd.tint.a, true);
             }
+        }
+    }
+
+    void render::draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets) {
+        uint32 cmd_count = 0;
+
+        for (const entity e : world.get_view<text, transform>()) {
+            if (cmd_count >= s_max_render_commands) break;
+
+            const auto& txt = world.get_component<text>(e);
+            if (!txt.visible || !txt.screen_space || txt.content[0] == '\0') continue;
+
+            const auto&[position, rotation, scale] = world.get_component<transform>(e);
+            s_render_queue[cmd_count++] = {
+                .kind = render_kind::text,
+                .x = position.x + txt.offset.x,
+                .y = position.y + txt.offset.y,
+                .z = position.z,
+                .w = txt.scale * scale.x,
+                .h = txt.scale * scale.y,
+                .tint = utils::to_u8(txt.tint),
+                .text_ptr = &txt
+            };
+        }
+
+        if (cmd_count == 0) return;
+
+        std::stable_sort(s_render_queue, s_render_queue + cmd_count,
+                         [](const render_command& a, const render_command& b) {
+                             return a.z < b.z;
+                         });
+
+        for (uint32 i = 0; i < cmd_count; ++i) {
+            draw_text_command(window, assets, s_render_queue[i]);
         }
     }
 
@@ -126,7 +256,7 @@ namespace soul {
     }
 
     void render::update(registry& world, const VoidWindow* window, const asset_manager& assets) {
-        const auto [logic_width, logic_height] = world.get_context<config::window>();
+        const auto [logic_width, logic_height] = world.get_context<cfg::window>();
         void_render_clear(window, 0, 0, 0, 255);
 
         float view_x = 0.0f;
@@ -151,6 +281,8 @@ namespace soul {
             draw_debug(world, window, view_x, view_y, view_ppu, center_x, center_y);
         }
 #endif
+
+        draw_ui(world, window, assets);
 
         void_render_present(window);
     }

@@ -2,7 +2,7 @@
 #define SOUL_COLLISION_HPP
 
 #include "void.h"
-#include "ecs.hpp"
+#include "soul.hpp"
 
 namespace soul {
 

@@ -95,6 +95,17 @@ namespace soul {
         fatal
     };
 
+    struct time_metrics {
+        float raw_dt = 0.0f;
+        float dt = 0.0f;
+        float time_scale = 1.0f;
+        float alpha = 0.0f;
+        double elapsed = 0.0;
+        float fps = 0.0f;
+        float frame_ms = 0.0f;
+        uint64 frame_count = 0;
+    };
+
 }
 
 #endif //SOUL_DEF_HPP

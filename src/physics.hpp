@@ -1,7 +1,7 @@
 #ifndef SOUL_PHYSICS_HPP
 #define SOUL_PHYSICS_HPP
 
-#include "ecs.hpp"
+#include "soul.hpp"
 
 namespace soul {
 

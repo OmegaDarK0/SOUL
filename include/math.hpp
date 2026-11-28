@@ -2,6 +2,7 @@
 #define SOUL_MATH_HPP
 
 #include <cmath>
+#include "souldef.hpp"
 
 namespace soul {
 
@@ -115,10 +116,10 @@ namespace soul {
         T w = T(0);
 
         constexpr T& operator[](const size_t i) {
-            return i == 0 ? x : i == 1 ? y : (i == 2 ? z : w);
+            return i == 0 ? x : i == 1 ? y : i == 2 ? z : w;
         }
         constexpr const T& operator[](const size_t i) const {
-            return i == 0 ? x : i == 1 ? y : (i == 2 ? z : w);
+            return i == 0 ? x : i == 1 ? y : i == 2 ? z : w;
         }
 
         constexpr vec4& operator+=(const vec4 v) { x += v.x; y += v.y; z += v.z; w += v.w; return *this; }

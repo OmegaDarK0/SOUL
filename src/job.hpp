@@ -1,6 +1,9 @@
 #ifndef SOUL_JOB_HPP
 #define SOUL_JOB_HPP
 
+#include "void.h"
+#include "soul.hpp"
+
 namespace soul {
 
     using job_function = void (*)(void* data);
