@@ -40,11 +40,13 @@ namespace soul {
 
     template <typename T>
     asset asset_pool<T>::find_existing(const char* name) {
+        if (name == nullptr || name[0] == '\0') return {};
         for (uint32 i = 1; i < max_assets; ++i) {
-            if (slots[i].ref_count > 0 && std::strncmp(slots[i].name, name, sizeof(slots[i].name)) == 0) {
+            if (slots[i].ref_count > 0 && slots[i].name[0] != '\0' &&
+                std::strncmp(slots[i].name, name, sizeof(slots[i].name)) == 0) {
                 ++slots[i].ref_count;
                 return {.id = i, .generation = slots[i].generation};
-            }
+                }
         }
         return {};
     }
@@ -52,8 +54,12 @@ namespace soul {
     template <typename T>
     asset asset_pool<T>::insert(const char* name, T* resource) {
         const uint32 id = free_indices[--free_count];
-        std::strncpy(slots[id].name, name, sizeof(slots[id].name) - 1);
-        slots[id].name[sizeof(slots[id].name) - 1] = '\0';
+        if (name != nullptr && name[0] != '\0') {
+            std::strncpy(slots[id].name, name, sizeof(slots[id].name) - 1);
+            slots[id].name[sizeof(slots[id].name) - 1] = '\0';
+        } else {
+            slots[id].name[0] = '\0';
+        }
         slots[id].ref_count = 1;
         slots[id].resource = resource;
         return {.id = id, .generation = slots[id].generation};
@@ -83,6 +89,12 @@ namespace soul {
 
     template <typename T>
     const T* asset_pool<T>::get(const asset handle) const {
+        if (!is_valid(handle)) return nullptr;
+        return slots[handle.id].resource;
+    }
+
+    template <typename T>
+    T* asset_pool<T>::get_mut(const asset handle) {
         if (!is_valid(handle)) return nullptr;
         return slots[handle.id].resource;
     }
@@ -182,6 +194,58 @@ namespace soul {
 
     const VoidMusic* asset_manager::get_music(const asset handle) const {
         return m_musics.get(handle);
+    }
+
+    asset asset_manager::create_texture(const VoidWindow* window, const int32 width, const int32 height, const void* pixels) {
+        if (window == nullptr || width <= 0 || height <= 0 || pixels == nullptr) return {};
+        if (m_textures.free_count == 0) {
+            SOUL_LOG_ERROR("[ASSET] Max texture capacity reached (%u).", m_textures.max_assets - 1);
+            return {};
+        }
+        VoidTexture* created = void_texture_create_from_pixels(window, width, height, pixels);
+        if (created == nullptr) {
+            SOUL_LOG_WARN("[ASSET] Failed to create streaming texture (%dx%d).", width, height);
+            return {};
+        }
+        return m_textures.insert(nullptr, created);
+    }
+
+    asset asset_manager::create_render_target(const VoidWindow* window, const int32 width, const int32 height) {
+        if (window == nullptr || width <= 0 || height <= 0) return {};
+        if (m_textures.free_count == 0) {
+            SOUL_LOG_ERROR("[ASSET] Max texture capacity reached (%u).", m_textures.max_assets - 1);
+            return {};
+        }
+        VoidTexture* created = void_texture_create_target(window, width, height);
+        if (created == nullptr) {
+            SOUL_LOG_WARN("[ASSET] Failed to create render target (%dx%d).", width, height);
+            return {};
+        }
+        return m_textures.insert(nullptr, created);
+    }
+
+    void asset_manager::update_texture(const asset handle, const void* pixels) const {
+        if (pixels == nullptr) return;
+        if (const VoidTexture* tex = m_textures.get(handle); tex != nullptr) {
+            void_texture_update(tex, pixels);
+        }
+    }
+
+    void asset_manager::update_texture_rect(const asset handle, const vec4i rect, const void* pixels) const {
+        if (pixels == nullptr || rect.z <= 0 || rect.w <= 0) return;
+        if (const VoidTexture* tex = m_textures.get(handle); tex != nullptr) {
+            void_texture_update_rect(tex, rect.x, rect.y, rect.z, rect.w, pixels);
+        }
+    }
+
+    vec2i asset_manager::get_texture_size(const asset handle) const {
+        const VoidTexture* tex = m_textures.get(handle);
+        if (tex == nullptr) return {};
+        return {.x = void_texture_get_width(tex), .y = void_texture_get_height(tex)};
+    }
+
+    VoidTexture* asset_manager::get_texture_mut(const asset handle) {
+        return m_textures.get_mut(handle);
     }
 
 }

@@ -30,6 +30,7 @@ namespace soul {
 
         [[nodiscard]] bool is_valid(asset handle) const;
         [[nodiscard]] const T* get(asset handle) const;
+        [[nodiscard]] T* get_mut(asset handle);
     };
 
     class asset_manager {
@@ -45,6 +46,13 @@ namespace soul {
         void release_texture(asset handle);
         [[nodiscard]] bool is_valid(asset handle) const;
         [[nodiscard]] const VoidTexture* get_texture(asset handle) const;
+
+        asset create_texture(const VoidWindow* window, int32 width, int32 height, const void* pixels);
+        asset create_render_target(const VoidWindow* window, int32 width, int32 height);
+        void update_texture(asset handle, const void* pixels) const;
+        void update_texture_rect(asset handle, vec4i rect, const void* pixels) const;
+        [[nodiscard]] vec2i get_texture_size(asset handle) const;
+        [[nodiscard]] VoidTexture* get_texture_mut(asset handle);
 
         asset load_sound(const char* name);
         void release_sound(asset handle);

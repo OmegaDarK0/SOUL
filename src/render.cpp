@@ -152,6 +152,39 @@ namespace soul {
                 }
             }
         }
+
+        constexpr uint32 MAX_RENDER_TARGETS = 16;
+
+        struct target_config {
+            asset texture = {};
+            color_u8 clear_color = {.r = 0, .g = 0, .b = 0, .a = 0};
+            bool auto_clear = true;
+        };
+
+        target_config s_target_configs[MAX_RENDER_TARGETS] = {};
+        uint32 s_target_config_count = 0;
+
+        asset get_entity_target(const registry& world, const entity e) {
+            return world.has_component<render_target>(e)
+                ? world.get_component<render_target>(e).texture
+                : asset{};
+        }
+
+        const target_config* find_target_config(const asset target) {
+            for (uint32 i = 0; i < s_target_config_count; ++i) {
+                if (s_target_configs[i].texture == target) return &s_target_configs[i];
+            }
+            return nullptr;
+        }
+
+        void push_unique_target(asset* list, uint32& count, const asset target) {
+            if (!target.is_valid() || count >= MAX_RENDER_TARGETS) return;
+            for (uint32 i = 0; i < count; ++i) {
+                if (list[i] == target) return;
+            }
+            list[count++] = target;
+        }
+
     }
 
     static render_command* s_render_queue = nullptr;
@@ -163,14 +196,48 @@ namespace soul {
         SOUL_ASSERT(s_render_queue != nullptr);
     }
 
+    void render::configure_target(const asset target, const color clear_color, const bool auto_clear) {
+        if (!target.is_valid()) return;
+        const color_u8 c = utils::to_u8(clear_color);
+        for (uint32 i = 0; i < s_target_config_count; ++i) {
+            if (s_target_configs[i].texture == target) {
+                s_target_configs[i].clear_color = c;
+                s_target_configs[i].auto_clear = auto_clear;
+                return;
+            }
+        }
+        if (s_target_config_count < MAX_RENDER_TARGETS) {
+            s_target_configs[s_target_config_count++] = {
+                .texture = target,
+                .clear_color = c,
+                .auto_clear = auto_clear
+            };
+        }
+    }
+
+    void render::clear_target(VoidWindow* window, asset_manager& assets, const asset target, const color clear_color) {
+        VoidTexture* tex = assets.get_texture_mut(target);
+        if (window == nullptr || tex == nullptr) return;
+        if (void_window_set_render_target(window, tex)) {
+            const color_u8 c = utils::to_u8(clear_color);
+            void_render_clear(window, c.r, c.g, c.b, c.a);
+            void_window_set_render_target(window, nullptr);
+        }
+    }
+
+    void render::reset_targets() {
+        s_target_config_count = 0;
+    }
+
     void render::draw_entities(registry& world, const VoidWindow* window, const asset_manager& assets,
                                const float view_x, const float view_y, const float view_ppu,
-                               const float center_x, const float center_y) {
+                               const float center_x, const float center_y, asset filter_target) {
         uint32 cmd_count = 0;
 
         for (const entity e : world.get_view<sprite, transform>()) {
             if (cmd_count >= s_max_render_commands) break;
             if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
+            if (get_entity_target(world, e) != filter_target) continue;
 
             const auto&[texture, tint, dimension, offset, pivot, flip] = world.get_component<sprite>(e);
             const auto&[position, rotation, scale] = world.get_component<transform>(e);
@@ -202,6 +269,7 @@ namespace soul {
         for (const entity e : world.get_view<text, transform>()) {
             if (cmd_count >= s_max_render_commands) break;
             if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
+            if (get_entity_target(world, e) != filter_target) continue;
 
             const auto& txt = world.get_component<text>(e);
             if (txt.content[0] == '\0') continue;
@@ -227,12 +295,13 @@ namespace soul {
         flush_render_queue(window, assets, s_render_queue, cmd_count);
     }
 
-    void render::draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets) {
+    void render::draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets, asset filter_target) {
         uint32 cmd_count = 0;
 
         for (const entity e : world.get_view<sprite, transform, screen_space>()) {
             if (cmd_count >= s_max_render_commands) break;
             if (world.has_component<hidden>(e)) continue;
+            if (get_entity_target(world, e) != filter_target) continue;
 
             const auto&[texture, tint, dimension, offset, pivot, flip] = world.get_component<sprite>(e);
             const auto&[position, rotation, scale] = world.get_component<transform>(e);
@@ -261,6 +330,7 @@ namespace soul {
         for (const entity e : world.get_view<text, transform, screen_space>()) {
             if (cmd_count >= s_max_render_commands) break;
             if (world.has_component<hidden>(e)) continue;
+            if (get_entity_target(world, e) != filter_target) continue;
 
             const auto& txt = world.get_component<text>(e);
             if (txt.content[0] == '\0') continue;
@@ -333,9 +403,8 @@ namespace soul {
         }
     }
 
-    void render::update(registry& world, const VoidWindow* window, const asset_manager& assets) {
+    void render::update(registry& world, VoidWindow* window, asset_manager& assets) {
         const auto [logic_width, logic_height] = world.get_context<cfg::window>();
-        void_render_clear(window, 0, 0, 0, 255);
 
         float view_x = 0.0f;
         float view_y = 0.0f;
@@ -348,6 +417,43 @@ namespace soul {
             view_ppu = ppu;
             break;
         }
+
+        asset frame_targets[MAX_RENDER_TARGETS] = {};
+        uint32 frame_target_count = 0;
+        for (uint32 i = 0; i < s_target_config_count; ++i) {
+            if (assets.is_valid(s_target_configs[i].texture)) {
+                push_unique_target(frame_targets, frame_target_count, s_target_configs[i].texture);
+            }
+        }
+        for (const entity e : world.get_view<render_target>()) {
+            if (world.has_component<hidden>(e)) continue;
+            push_unique_target(frame_targets, frame_target_count, world.get_component<render_target>(e).texture);
+        }
+
+        for (uint32 i = 0; i < frame_target_count; ++i) {
+            const asset target = frame_targets[i];
+            VoidTexture* tex = assets.get_texture_mut(target);
+            if (tex == nullptr) continue;
+
+            if (!void_window_set_render_target(window, tex)) continue;
+
+            if (const target_config* cfg = find_target_config(target); cfg == nullptr) {
+                void_render_clear(window, 0, 0, 0, 0);
+            } else if (cfg->auto_clear) {
+                void_render_clear(window, cfg->clear_color.r, cfg->clear_color.g, cfg->clear_color.b, cfg->clear_color.a);
+            }
+
+            const float fbo_cx = static_cast<float>(void_texture_get_width(tex)) * 0.5f;
+            const float fbo_cy = static_cast<float>(void_texture_get_height(tex)) * 0.5f;
+            draw_entities(world, window, assets, view_x, view_y, view_ppu, fbo_cx, fbo_cy, target);
+            draw_ui(world, window, assets, target);
+        }
+
+        if (frame_target_count > 0) {
+            void_window_set_render_target(window, nullptr);
+        }
+
+        void_render_clear(window, 0, 0, 0, 255);
 
         const float center_x = static_cast<float>(logic_width) * 0.5f;
         const float center_y = static_cast<float>(logic_height) * 0.5f;

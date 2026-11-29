@@ -74,6 +74,14 @@ static void update_fps_hud(registry& world) {
 // ============================================================================
 
 namespace {
+    struct sandbox_vfx {
+        asset plasma_tex = {};
+        entity player_light = NULL_ENTITY;
+        float time = 0.0f;
+    };
+}
+
+namespace {
     struct sandbox_audio {
         asset sfx_correct = {};
         asset sfx_incorrect = {};
@@ -195,6 +203,53 @@ static void game_sandbox_init(registry& world) {
         .dimension = {.x = 300.0f, .y = 48.0f},
         .pivot = {.x = 0.0f, .y = 0.0f}
     });
+
+    constexpr int32 TEX_SIZE = 64;
+    uint32 pixels[TEX_SIZE * TEX_SIZE];
+    for (int32 y = 0; y < TEX_SIZE; ++y) {
+        for (int32 x = 0; x < TEX_SIZE; ++x) {
+            const float nx = (static_cast<float>(x) + 0.5f) / static_cast<float>(TEX_SIZE) * 2.0f - 1.0f;
+            const float ny = (static_cast<float>(y) + 0.5f) / static_cast<float>(TEX_SIZE) * 2.0f - 1.0f;
+            const float d = std::sqrt(nx * nx + ny * ny);
+            const float falloff = d < 1.0f ? (1.0f - d) * (1.0f - d) : 0.0f;
+            const auto v = static_cast<uint8>(falloff * 255.0f);
+            pixels[y * TEX_SIZE + x] = (static_cast<uint32>(v) << 24) | 0x00FFFFFFu; // RGBA/ABGR blanc doux
+        }
+    }
+    const asset light_tex = vessel::create_texture(TEX_SIZE, TEX_SIZE, pixels);
+    const asset plasma_tex = vessel::create_texture(TEX_SIZE, TEX_SIZE, pixels);
+
+    const entity plasma = world.create_entity();
+    world.add_component(plasma, transform{ .position = {.x = 4.2f, .y = -2.8f, .z = 1.0f} });
+    world.add_component(plasma, sprite{ .texture = plasma_tex, .dimension = {.x = 1.5f, .y = 1.5f} });
+    world.add_component(plasma, render_state{ .blend = blend_mode::blend, .filter = filter_mode::linear });
+
+    const auto [lw, lh] = world.get_context<cfg::window>();
+    const asset lightmap = vessel::create_render_target(static_cast<int32>(lw), static_cast<int32>(lh));
+    vessel::configure_render_target(lightmap, {.r = 0.22f, .g = 0.24f, .b = 0.34f, .a = 1.0f}, true);
+
+    const entity light_ent = world.create_entity();
+    world.add_component(light_ent, transform{});
+    world.add_component(light_ent, sprite{
+        .texture = light_tex,
+        .tint = {.r = 1.0f, .g = 0.92f, .b = 0.75f, .a = 1.0f},
+        .dimension = {.x = 6.0f, .y = 6.0f}
+    });
+    world.add_component(light_ent, render_state{ .blend = blend_mode::add, .filter = filter_mode::linear });
+    world.add_component(light_ent, render_target{ .texture = lightmap });
+
+    const entity light_overlay = world.create_entity();
+    world.add_component(light_overlay, screen_space{});
+    world.add_component(light_overlay, transform{ .position = {.x = 0.0f, .y = 0.0f, .z = 50.0f} });
+    world.add_component(light_overlay, sprite{
+        .texture = lightmap,
+        .dimension = {.x = static_cast<float>(lw), .y = static_cast<float>(lh)},
+        .pivot = {.x = 0.0f, .y = 0.0f}
+    });
+    world.add_component(light_overlay, render_state{ .blend = blend_mode::mod, .filter = filter_mode::linear });
+
+    world.set_context(sandbox_vfx{ .plasma_tex = plasma_tex, .player_light = light_ent });
+
 }
 
 static void game_sandbox_update(registry& world, const float dt) {
@@ -207,6 +262,27 @@ static void game_sandbox_update(registry& world, const float dt) {
         spr.tint.r = (std::sin(trans.position.x) + 1.0f) * 0.5f;
         spr.tint.b = (std::cos(trans.position.y) + 1.0f) * 0.5f;
     }
+    auto& vfx = world.get_context<sandbox_vfx>();
+    vfx.time += dt;
+
+    for (const entity p : world.get_view<controller::player, transform>()) {
+        world.get_component<transform>(vfx.player_light).position = world.get_component<transform>(p).position;
+        break;
+    }
+
+    constexpr int32 TEX_SIZE = 64;
+    uint32 pixels[TEX_SIZE * TEX_SIZE];
+    for (int32 y = 0; y < TEX_SIZE; ++y) {
+        for (int32 x = 0; x < TEX_SIZE; ++x) {
+            const float fx = static_cast<float>(x) * 0.15f;
+            const float fy = static_cast<float>(y) * 0.15f;
+            const auto r = static_cast<uint8>((std::sin(fx + vfx.time * 3.0f) * 0.5f + 0.5f) * 255.0f);
+            const auto g = static_cast<uint8>((std::cos(fy - vfx.time * 2.0f) * 0.5f + 0.5f) * 255.0f);
+            const auto b = static_cast<uint8>((std::sin(fx + fy + vfx.time) * 0.5f + 0.5f) * 255.0f);
+            pixels[y * TEX_SIZE + x] = 0xFF000000u | (static_cast<uint32>(b) << 16) | (static_cast<uint32>(g) << 8) | r;
+        }
+    }
+    vessel::update_texture(vfx.plasma_tex, pixels);
 }
 
 // ============================================================================

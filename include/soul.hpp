@@ -3,6 +3,7 @@
 
 #include <type_traits>
 #include "souldef.hpp"
+#include "math.hpp"
 
 #if defined(_WIN32) || defined(__CYGWIN__)
     #define SOUL_EXPORT __declspec(dllexport)
@@ -273,7 +274,7 @@ namespace soul {
         uint32 logic_width = 800;
         uint32 logic_height = 600;
         window_flags win_flags = window_flags::shown;
-        render_flags rnd_flags = render_flags::accelerated | render_flags::present_vsync;
+        render_flags rnd_flags = render_flags::accelerated | render_flags::present_vsync | render_flags::target_texture;
 
         float world_width = 12.5f;
         float world_height = 9.375f;
@@ -312,6 +313,14 @@ namespace soul {
         static registry& get_world();
         static asset load_texture(const char* name);
         static void release_texture(asset handle);
+        static asset create_texture(int32 width, int32 height, const void* pixels);
+        static void update_texture(asset handle, const void* pixels);
+        static void update_texture_rect(asset handle, vec4i rect, const void* pixels);
+        static vec2i get_texture_size(asset handle);
+
+        static asset create_render_target(int32 width, int32 height);
+        static void configure_render_target(asset target, color clear_color, bool auto_clear = true);
+        static void clear_render_target(asset target, color clear_color = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 0.0f});
         static const window* get_window();
         static void print_memory();
 

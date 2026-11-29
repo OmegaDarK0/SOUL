@@ -145,6 +145,11 @@ namespace soul {
         vec2f factor = {.x = 1.0f, .y = 1.0f};
     };
 
+    // Cold: routes this entity's rendering into an offscreen FBO instead of the main window.
+    struct render_target {
+        asset texture = {};
+    };
+
     // Cold: frame-based spritesheet state updated by animation::update into sprite_region.
     struct animator {
         float frame_duration = 0.1f;

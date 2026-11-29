@@ -66,6 +66,7 @@ namespace soul {
             st.world.register_component<trigger>();
             st.world.register_component<sprite>();
             st.world.register_component<sprite_region>();
+            st.world.register_component<render_target>();
             st.world.register_component<render_state>();
             st.world.register_component<parallax>();
             st.world.register_component<animator>();
@@ -211,6 +212,41 @@ namespace soul {
         s_state->assets.release_texture(handle);
     }
 
+    asset vessel::create_texture(const int32 width, const int32 height, const void* pixels) {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->assets.create_texture(s_state->window, width, height, pixels);
+    }
+
+    void vessel::update_texture(const asset handle, const void* pixels) {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->assets.update_texture(handle, pixels);
+    }
+
+    void vessel::update_texture_rect(const asset handle, const vec4i rect, const void* pixels) {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->assets.update_texture_rect(handle, rect, pixels);
+    }
+
+    vec2i vessel::get_texture_size(const asset handle) {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->assets.get_texture_size(handle);
+    }
+
+    asset vessel::create_render_target(const int32 width, const int32 height) {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->assets.create_render_target(s_state->window, width, height);
+    }
+
+    void vessel::configure_render_target(const asset target, const color clear_color, const bool auto_clear) {
+        SOUL_ASSERT(s_state != nullptr);
+        render::configure_target(target, clear_color, auto_clear);
+    }
+
+    void vessel::clear_render_target(const asset target, const color clear_color) {
+        SOUL_ASSERT(s_state != nullptr);
+        render::clear_target(s_state->window, s_state->assets, target, clear_color);
+    }
+
     asset vessel::load_sound(const char* name) {
         SOUL_ASSERT(s_state != nullptr);
         return s_state->assets.load_sound(name);
@@ -300,6 +336,7 @@ namespace soul {
         s_state->events.clear();
         audio::clear_pending();
         audio::stop_all_emitters(s_state->world);
+        render::reset_targets();
         s_state->world.clear_entities();
         void_arena_reset(s_state->arenas.stage);
         spawn_default_camera(*s_state);
@@ -315,6 +352,7 @@ namespace soul {
         }
         void_arena_reset(s_state->arenas.stage);
         audio::stop_all_emitters(s_state->world);
+        render::reset_targets();
         void_arena_reset(s_state->arenas.world);
         s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(s_state->arenas.world));
         setup_default_world(*s_state);
