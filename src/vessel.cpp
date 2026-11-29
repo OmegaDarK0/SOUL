@@ -85,6 +85,8 @@ namespace soul {
                 .world_height = st.cfg.world_height
             });
             st.world.set_context<time_metrics>(st.timer.metrics());
+            const uint64 seed = st.cfg.random_seed != 0 ? st.cfg.random_seed : void_get_random_seed();
+            st.world.set_context<rng>(random::seed(seed), true);
 
             spawn_default_camera(st);
             audio::bind_events(st.events);
@@ -195,6 +197,10 @@ namespace soul {
         }
         void_memory_exit();
         void_exit();
+    }
+
+    uint64 vessel::get_random_seed() {
+        return void_get_random_seed();
     }
 
     registry& vessel::get_world() {

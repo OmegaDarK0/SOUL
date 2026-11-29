@@ -1,5 +1,3 @@
-#include <cstdlib>
-#include <ctime>
 #include "soul.hpp"
 #include "components.hpp"
 
@@ -274,11 +272,12 @@ static void game_sandbox_update(registry& world, const float dt) {
     uint32 pixels[TEX_SIZE * TEX_SIZE];
     for (int32 y = 0; y < TEX_SIZE; ++y) {
         for (int32 x = 0; x < TEX_SIZE; ++x) {
-            const float fx = static_cast<float>(x) * 0.15f;
-            const float fy = static_cast<float>(y) * 0.15f;
-            const auto r = static_cast<uint8>((std::sin(fx + vfx.time * 3.0f) * 0.5f + 0.5f) * 255.0f);
-            const auto g = static_cast<uint8>((std::cos(fy - vfx.time * 2.0f) * 0.5f + 0.5f) * 255.0f);
-            const auto b = static_cast<uint8>((std::sin(fx + fy + vfx.time) * 0.5f + 0.5f) * 255.0f);
+            const float nx = static_cast<float>(x) * 0.08f + vfx.time * 0.6f;
+            const float ny = static_cast<float>(y) * 0.08f + vfx.time * 0.35f;
+            const float n = noise::fbm2d_01(nx, ny, 42u, 4u);
+            const auto r = static_cast<uint8>(n * 255.0f);
+            const auto g = static_cast<uint8>(n * n * 200.0f);
+            const auto b = static_cast<uint8>((1.0f - n) * 180.0f);
             pixels[y * TEX_SIZE + x] = 0xFF000000u | (static_cast<uint32>(b) << 16) | (static_cast<uint32>(g) << 8) | r;
         }
     }
@@ -291,29 +290,31 @@ static void game_sandbox_update(registry& world, const float dt) {
 
 static void game_kinetik_init(registry& world) {
     SOUL_LOG_INFO("[GAME] Loading 'Kinetik' (Stress Test)...");
-    std::srand(static_cast<unsigned int>(std::time(nullptr)));
 
     spawn_wall(world,  0.0f, -4.5f, 12.0f, 1.0f); // Top
     spawn_wall(world,  0.0f,  4.5f, 12.0f, 1.0f); // Bottom
     spawn_wall(world, -6.0f,  0.0f,  1.0f, 9.0f); // Left
     spawn_wall(world,  6.0f,  0.0f,  1.0f, 9.0f); // Right
 
-    const auto rand_unit = [] {
-        return static_cast<float>(std::rand() % 100) / 100.0f;
-    };
+    auto& prng = world.get_context<rng>();
 
     for (int i = 0; i < 150; ++i) {
         const entity box = world.create_entity();
-        const float rx = rand_unit() * 10.0f - 5.0f;
-        const float ry = rand_unit() * 6.0f  - 3.0f;
-        const vec3f dir = vec3f{.x = rand_unit() * 2.0f - 1.0f, .y = rand_unit() * 2.0f - 1.0f, .z = 0.0f}.unit();
+        const float rx = random::range(prng, -5.0f, 5.0f);
+        const float ry = random::range(prng, -3.0f, 3.0f);
+        const auto [x, y] = random::unit_vec2(prng);
 
         world.add_component(box, transform{ .position = {.x = rx, .y = ry, .z = 0.0f} });
         world.add_component(box, collider{ .dimension = {.x = 0.3f, .y = 0.3f} });
-        world.add_component(box, velocity{ .direction = dir, .speed = 6.0f });
+        world.add_component(box, velocity{ .direction = {.x = x, .y = y, .z = 0.0f}, .speed = 6.0f });
         world.add_component(box, body{ .imass = 1.0f, .bounciness = 1.0f });
         world.add_component(box, sprite{
-            .tint = {.r = rand_unit(), .g = rand_unit(), .b = rand_unit(), .a = 1.0f},
+            .tint = {
+                .r = random::next_float(prng),
+                .g = random::next_float(prng),
+                .b = random::next_float(prng),
+                .a = 1.0f
+            },
             .dimension = {.x = 0.3f, .y = 0.3f}
         });
     }

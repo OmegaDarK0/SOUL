@@ -4,6 +4,7 @@
 #include <type_traits>
 #include "souldef.hpp"
 #include "math.hpp"
+#include "random.hpp"
 
 #if defined(_WIN32) || defined(__CYGWIN__)
     #define SOUL_EXPORT __declspec(dllexport)
@@ -263,6 +264,8 @@ namespace soul {
     struct config {
         const char* title = "SOUL ENGINE";
 
+        uint64 random_seed = 0; // 0 = hardware entropy via void_get_random_seed()
+
         uint64 memory_size = 4 * MiB;
         uint64 engine_memory_size = 0;
         uint64 world_memory_size = 0;
@@ -309,6 +312,8 @@ namespace soul {
 
         vessel(const vessel&) = delete;
         vessel& operator=(const vessel&) = delete;
+
+        static uint64 get_random_seed();
 
         static registry& get_world();
         static asset load_texture(const char* name);
