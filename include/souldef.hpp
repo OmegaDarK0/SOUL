@@ -28,6 +28,11 @@ namespace soul {
     inline constexpr uint32 MAX_EVENT_TYPES = 64;
     inline constexpr uint32 MAX_EVENT_SUBSCRIBERS = 16;
     inline constexpr uint64 MAX_EVENT_PAYLOAD = 56;
+    
+    using record_type = uint16;
+
+    inline constexpr uint32 MAX_RECORD_TYPES = 64;
+    inline constexpr uint64 MAX_RECORD_PAYLOAD = 48;
 
     // IEC Standards
 #undef KiB
@@ -149,6 +154,7 @@ namespace soul {
         float fps = 0.0f;
         float frame_ms = 0.0f;
         uint64 frame_count = 0;
+        uint64 tick = 0;
     };
 
 }

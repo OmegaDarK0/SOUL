@@ -52,6 +52,26 @@ namespace soul {
             s_debug_enabled = !s_debug_enabled;
             SOUL_LOG_DEBUG("Debug Draw : %s", s_debug_enabled ? "ENABLED" : "DISABLED");
         }
+        if (void_input_is_key_just_pressed(VOID_KEY_R)) {
+            vessel::set_rewinding(true);
+            SOUL_LOG_DEBUG("Time Rewind : STARTED");
+        }
+        if (void_input_is_key_just_released(VOID_KEY_R)) {
+            vessel::set_rewinding(false);
+            SOUL_LOG_DEBUG("Time Rewind : STOPPED (tick %" PRIu64 ")", vessel::get_current_tick());
+        }
+        if (void_input_is_key_just_pressed(VOID_KEY_1)) {
+            vessel::save_state(0);
+        }
+        if (void_input_is_key_just_pressed(VOID_KEY_2)) {
+            vessel::load_state(0);
+        }
+        if (void_input_is_key_just_pressed(VOID_KEY_F11)) {
+            vessel::save_state_file("quicksave.soul");
+        }
+        if (void_input_is_key_just_pressed(VOID_KEY_F12)) {
+            vessel::load_state_file("quicksave.soul");
+        }
 #else
         (void)world;
 #endif

@@ -22,6 +22,7 @@ namespace soul {
 
         static void stop_destroyed(registry& world);
         static void stop_all_emitters(registry& world);
+        static void reset_emitter_channels(registry& world);
 
         static void update(registry& world, const asset_manager& assets, float dt);
     };

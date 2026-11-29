@@ -160,6 +160,8 @@ namespace soul {
             entity m_max_entities = 0;
 
         public:
+            [[nodiscard]] uint64 get_elem_size() const { return m_elem_size; }
+
             void init(const entity max_entities, const uint64 elem_size, const uint32 elem_align, VoidArena* target_arena) {
                 m_max_entities = max_entities;
                 m_elem_size = elem_size;
@@ -191,9 +193,8 @@ namespace soul {
                 SOUL_ASSERT(e < m_max_entities);
                 SOUL_ASSERT(m_entity_to_index[e] != NULL_ENTITY);
                 const uint32 removed_index = m_entity_to_index[e];
-                const uint32 last_index = m_size - 1;
 
-                if (removed_index != last_index) {
+                if (const uint32 last_index = m_size - 1; removed_index != last_index) {
                     std::memcpy(
                         m_data + static_cast<uint64>(removed_index) * m_elem_size,
                         m_data + static_cast<uint64>(last_index) * m_elem_size,
@@ -221,46 +222,51 @@ namespace soul {
 
             [[nodiscard]] uint64 get_snapshot_size() const {
                 return sizeof(uint32)
-                     + static_cast<uint64>(m_max_entities) * sizeof(entity) * 2
-                     + static_cast<uint64>(m_max_entities) * m_elem_size;
+                     + static_cast<uint64>(m_size) * sizeof(entity)
+                     + static_cast<uint64>(m_size) * m_elem_size;
             }
 
-            void save_snapshot(void* dst) const {
+            uint64 save_snapshot(void* dst) const {
                 auto* out = static_cast<uint8*>(dst);
                 std::memcpy(out, &m_size, sizeof(uint32));
                 out += sizeof(uint32);
 
-                const uint64 map_bytes = static_cast<uint64>(m_max_entities) * sizeof(entity);
-                std::memcpy(out, m_entity_to_index, map_bytes);
-                out += map_bytes;
-
-                if (const uint64 active_idx_bytes = static_cast<uint64>(m_size) * sizeof(entity); active_idx_bytes > 0) {
-                    std::memcpy(out, m_index_to_entity, active_idx_bytes);
+                const uint64 idx_bytes = static_cast<uint64>(m_size) * sizeof(entity);
+                if (idx_bytes > 0) {
+                    std::memcpy(out, m_index_to_entity, idx_bytes);
+                    out += idx_bytes;
                 }
-                out += map_bytes;
 
-                if (const uint64 active_data_bytes = static_cast<uint64>(m_size) * m_elem_size; active_data_bytes > 0) {
-                    std::memcpy(out, m_data, active_data_bytes);
+                const uint64 data_bytes = static_cast<uint64>(m_size) * m_elem_size;
+                if (data_bytes > 0) {
+                    std::memcpy(out, m_data, data_bytes);
+                    out += data_bytes;
                 }
+                return sizeof(uint32) + idx_bytes + data_bytes;
             }
 
-            void load_snapshot(const void* src) {
+            uint64 load_snapshot(const void* src) {
                 const auto* in = static_cast<const uint8*>(src);
                 std::memcpy(&m_size, in, sizeof(uint32));
                 in += sizeof(uint32);
 
-                const uint64 map_bytes = static_cast<uint64>(m_max_entities) * sizeof(entity);
-                std::memcpy(m_entity_to_index, in, map_bytes);
-                in += map_bytes;
+                std::memset(m_entity_to_index, 0xFF, static_cast<uint64>(m_max_entities) * sizeof(entity));
 
-                if (const uint64 active_idx_bytes = static_cast<uint64>(m_size) * sizeof(entity); active_idx_bytes > 0) {
-                    std::memcpy(m_index_to_entity, in, active_idx_bytes);
+                const uint64 idx_bytes = static_cast<uint64>(m_size) * sizeof(entity);
+                if (idx_bytes > 0) {
+                    std::memcpy(m_index_to_entity, in, idx_bytes);
+                    in += idx_bytes;
+                    for (uint32 i = 0; i < m_size; ++i) {
+                        m_entity_to_index[m_index_to_entity[i]] = i;
+                    }
                 }
-                in += map_bytes;
 
-                if (const uint64 active_data_bytes = static_cast<uint64>(m_size) * m_elem_size; active_data_bytes > 0) {
-                    std::memcpy(m_data, in, active_data_bytes);
+                const uint64 data_bytes = static_cast<uint64>(m_size) * m_elem_size;
+                if (data_bytes > 0) {
+                    std::memcpy(m_data, in, data_bytes);
+                    in += data_bytes;
                 }
+                return sizeof(uint32) + idx_bytes + data_bytes;
             }
 
             void clear() {
@@ -452,6 +458,29 @@ namespace soul {
         return total;
     }
 
+    uint64 registry::get_snapshot_schema() const {
+        uint64 hash = 14695981039346656037ULL;
+        const auto mix = [&hash](const uint64 v) {
+            hash ^= v;
+            hash *= 1099511628211ULL;
+        };
+
+        mix(m_impl->max_entities);
+        for (component i = 0; i < MAX_COMPONENTS; ++i) {
+            if (m_impl->pools[i] != nullptr) {
+                mix(i + 1ULL);
+                mix(m_impl->pools[i]->get_elem_size());
+            }
+        }
+        for (uint32 i = 0; i < MAX_CONTEXTS; ++i) {
+            if (const auto&[ptr, size, snapshottable] = m_impl->contexts[i]; ptr != nullptr && snapshottable) {
+                mix(0x1000ULL + i);
+                mix(size);
+            }
+        }
+        return hash;
+    }
+
     void registry::save_snapshot(void* dst) const {
         auto* out = static_cast<uint8*>(dst);
         m_impl->entities.save_snapshot(out);
@@ -459,8 +488,7 @@ namespace soul {
 
         for (const auto* pool : m_impl->pools) {
             if (pool != nullptr) {
-                pool->save_snapshot(out);
-                out += pool->get_snapshot_size();
+                out += pool->save_snapshot(out);
             }
         }
         for (const auto&[ptr, size, snapshottable] : m_impl->contexts) {
@@ -478,8 +506,7 @@ namespace soul {
 
         for (auto* pool : m_impl->pools) {
             if (pool != nullptr) {
-                pool->load_snapshot(in);
-                in += pool->get_snapshot_size();
+                in += pool->load_snapshot(in);
             }
         }
         for (auto&[ptr, size, snapshottable] : m_impl->contexts) {

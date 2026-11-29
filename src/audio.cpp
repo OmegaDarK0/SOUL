@@ -235,6 +235,12 @@ namespace soul {
         }
     }
 
+    void audio::reset_emitter_channels(registry& world) {
+        for (const entity e : world.get_view<sound_emitter>()) {
+            world.get_component<sound_emitter>(e).channel = -1;
+        }
+    }
+
     void audio::update(registry& world, const asset_manager& assets, const float dt) {
         if (s_music_fade_duration > 0.0f) {
             s_music_fade_elapsed += dt;

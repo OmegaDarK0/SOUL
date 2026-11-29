@@ -3,6 +3,13 @@
 
 using namespace soul;
 
+namespace {
+    struct hit_record {
+        entity source = NULL_ENTITY;
+        bool was_trigger = false;
+    };
+}
+
 // ============================================================================
 // SHARED UTILITIES
 // ============================================================================
@@ -62,8 +69,11 @@ static void setup_fps_hud(registry& world) {
 static void update_fps_hud(registry& world) {
     const auto& tm = world.get_context<time_metrics>();
     for (const entity e : world.get_view<hud_fps, text>()) {
-        format_text(world.get_component<text>(e), "FPS: %.0f (%.2f ms)\nFrames: %" PRIu64,
-                                            tm.fps, tm.frame_ms, tm.frame_count);
+        format_text(world.get_component<text>(e),
+             "FPS: %.0f (%.2f ms)\nTick: %" PRIu64 " | Snap: %" PRIu32 " | Hits: %" PRIu32,
+             tm.fps, tm.frame_ms, tm.tick,
+             vessel::get_rewind_count(),
+             vessel::get_timeline().count<hit_record>());
     }
 }
 
@@ -114,6 +124,27 @@ static void on_sandbox_collision(registry& world, const collision_event& ev) {
             .position = pos
         });
     }
+    vessel::get_timeline().push(hit_record{ .source = other, .was_trigger = ev.is_trigger });
+}
+
+static void update_sandbox_plasma(registry& world) {
+    if (!world.has_context<sandbox_vfx>()) return;
+    const auto& vfx = world.get_context<sandbox_vfx>();
+
+    constexpr int32 TEX_SIZE = 64;
+    uint32 pixels[TEX_SIZE * TEX_SIZE];
+    for (int32 y = 0; y < TEX_SIZE; ++y) {
+        for (int32 x = 0; x < TEX_SIZE; ++x) {
+            const float nx = static_cast<float>(x) * 0.08f + vfx.time * 0.6f;
+            const float ny = static_cast<float>(y) * 0.08f + vfx.time * 0.35f;
+            const float n = noise::fbm2d_01(nx, ny, 42u, 4u);
+            const auto r = static_cast<uint8>(n * 255.0f);
+            const auto g = static_cast<uint8>(n * n * 200.0f);
+            const auto b = static_cast<uint8>((1.0f - n) * 180.0f);
+            pixels[y * TEX_SIZE + x] = 0xFF000000u | (static_cast<uint32>(b) << 16) | (static_cast<uint32>(g) << 8) | r;
+        }
+    }
+    vessel::update_texture(vfx.plasma_tex, pixels);
 }
 
 static void game_sandbox_init(registry& world) {
@@ -245,14 +276,10 @@ static void game_sandbox_init(registry& world) {
         .pivot = {.x = 0.0f, .y = 0.0f}
     });
     world.add_component(light_overlay, render_state{ .blend = blend_mode::mod, .filter = filter_mode::linear });
-
-    world.set_context(sandbox_vfx{ .plasma_tex = plasma_tex, .player_light = light_ent });
-
+    world.set_context(sandbox_vfx{ .plasma_tex = plasma_tex, .player_light = light_ent }, true);
 }
 
 static void game_sandbox_update(registry& world, const float dt) {
-    (void)dt;
-    update_fps_hud(world);
     for (const entity e : world.get_view<sprite, transform, body>()) {
         if (world.has_component<controller::player>(e)) continue;
         auto& spr = world.get_component<sprite>(e);
@@ -267,21 +294,6 @@ static void game_sandbox_update(registry& world, const float dt) {
         world.get_component<transform>(vfx.player_light).position = world.get_component<transform>(p).position;
         break;
     }
-
-    constexpr int32 TEX_SIZE = 64;
-    uint32 pixels[TEX_SIZE * TEX_SIZE];
-    for (int32 y = 0; y < TEX_SIZE; ++y) {
-        for (int32 x = 0; x < TEX_SIZE; ++x) {
-            const float nx = static_cast<float>(x) * 0.08f + vfx.time * 0.6f;
-            const float ny = static_cast<float>(y) * 0.08f + vfx.time * 0.35f;
-            const float n = noise::fbm2d_01(nx, ny, 42u, 4u);
-            const auto r = static_cast<uint8>(n * 255.0f);
-            const auto g = static_cast<uint8>(n * n * 200.0f);
-            const auto b = static_cast<uint8>((1.0f - n) * 180.0f);
-            pixels[y * TEX_SIZE + x] = 0xFF000000u | (static_cast<uint32>(b) << 16) | (static_cast<uint32>(g) << 8) | r;
-        }
-    }
-    vessel::update_texture(vfx.plasma_tex, pixels);
 }
 
 // ============================================================================
@@ -321,7 +333,6 @@ static void game_kinetik_init(registry& world) {
 }
 
 static void game_kinetik_update(registry& world, const float dt) {
-    update_fps_hud(world);
     for (const entity box : world.get_view<transform, velocity>()) {
         const auto& trans = world.get_component<transform>(box);
         auto&[direction, speed] = world.get_component<velocity>(box);
@@ -372,7 +383,6 @@ static void game_survival_init(registry& world) {
 }
 
 static void game_survival_update(registry& world, const float dt) {
-    update_fps_hud(world);
     vec3f player_pos = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
     for (const entity p : world.get_view<controller::player, transform>()) {
         player_pos = world.get_component<transform>(p).position;
@@ -406,11 +416,18 @@ static void game_survival_update(registry& world, const float dt) {
 
 int main(const int argc, char* argv[]) {
     auto vessel = init(argc, argv, {
-        .memory_size = 2 * MiB,
+        .memory_size = 8 * MiB,
         .window_width = 1920,
         .window_height = 1080,
         .max_entities = 1024,
-        .max_render_commands = 1024
+        .max_render_commands = 1024,
+        .rewind_buffer_size = 4 * MiB,
+        .save_state_slots = 4
+    });
+
+    vessel.set_frame_update([](registry& w, const float) {
+        update_fps_hud(w);
+        update_sandbox_plasma(w);
     });
 
     registry& world = vessel::get_world();

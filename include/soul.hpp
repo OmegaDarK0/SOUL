@@ -34,6 +34,7 @@ namespace soul {
         SOUL_API component get_component_id_for_type(const char* type_name);
         SOUL_API uint32 get_context_id_for_type(const char* type_name);
         SOUL_API event_type get_event_id_for_type(const char* type_name);
+        SOUL_API record_type get_record_id_for_type(const char* type_name);
     }
 
     template <typename T>
@@ -62,6 +63,16 @@ namespace soul {
         static const event_type id = internal::get_event_id_for_type(__FUNCSIG__);
 #else
         static const event_type id = internal::get_event_id_for_type(__PRETTY_FUNCTION__);
+#endif
+        return id;
+    }
+
+    template <typename T>
+    record_type get_record_type() {
+#if defined(_MSC_VER)
+        static const record_type id = internal::get_record_id_for_type(__FUNCSIG__);
+#else
+        static const record_type id = internal::get_record_id_for_type(__PRETTY_FUNCTION__);
 #endif
         return id;
     }
@@ -96,6 +107,7 @@ namespace soul {
         [[nodiscard]] uint32 get_alive_count() const;
 
         [[nodiscard]] uint64 get_snapshot_size() const;
+        [[nodiscard]] uint64 get_snapshot_schema() const;
         void save_snapshot(void* dst) const;
         void load_snapshot(const void* src);
 
@@ -250,6 +262,57 @@ namespace soul {
         }
     };
 
+    class SOUL_API timeline_log {
+        friend class vessel;
+        friend struct rewind;
+
+        using erased_fn = void (*)();
+        using trampoline_fn = void (*)(uint64 tick, const void* payload, void* user_data, erased_fn fn);
+
+        struct impl;
+        impl* m_impl = nullptr;
+
+        void init(uint32 capacity, const uint64* tick_source, arena* target_arena = nullptr);
+        bool push_raw(record_type type, const void* data, uint64 size);
+        void for_each_raw(record_type type, trampoline_fn trampoline, erased_fn fn, void* user_data) const;
+        [[nodiscard]] uint32 count_raw(record_type type) const;
+        void truncate_after(uint64 tick);
+
+        [[nodiscard]] uint64 get_serialized_size() const;
+        void save_raw(void* dst) const;
+        bool load_raw(const void* src, uint32 entry_count);
+
+    public:
+        void clear();
+        [[nodiscard]] uint32 total_count() const;
+
+        template <typename T>
+        bool push(const T& record) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL timeline records must be trivially copyable PODs.");
+            static_assert(sizeof(T) <= MAX_RECORD_PAYLOAD,
+                          "SOUL timeline record exceeds MAX_RECORD_PAYLOAD (48 bytes).");
+            return push_raw(get_record_type<T>(), &record, sizeof(T));
+        }
+
+        template <typename T>
+        void for_each(void (*callback)(uint64 tick, const T&, void* user_data), void* user_data = nullptr) const {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL timeline records must be trivially copyable PODs.");
+            static_assert(sizeof(T) <= MAX_RECORD_PAYLOAD,
+                          "SOUL timeline record exceeds MAX_RECORD_PAYLOAD (48 bytes).");
+            constexpr trampoline_fn trampoline = [](const uint64 tick, const void* payload, void* ud, const erased_fn fn) {
+                reinterpret_cast<void (*)(uint64, const T&, void*)>(fn)(tick, *static_cast<const T*>(payload), ud);
+            };
+            for_each_raw(get_record_type<T>(), trampoline, reinterpret_cast<erased_fn>(callback), user_data);
+        }
+
+        template <typename T>
+        [[nodiscard]] uint32 count() const {
+            return count_raw(get_record_type<T>());
+        }
+    };
+
     class SOUL_API clock {
         uint64 m_start = 0;
 
@@ -299,12 +362,20 @@ namespace soul {
 
         uint32 max_events = 512;
         uint32 max_audio_queue = 64;
+
+        uint64 rewind_buffer_size = 0;
+        uint32 rewind_snapshot_interval = 1;
+        uint32 max_timeline_records = 512;
+
+        uint32 save_state_slots = 0;
+        uint64 save_state_slot_size = 128 * KiB;
     };
 
     using vessel_update_fn = void (*)(registry& world, float dt);
 
     class SOUL_API vessel {
         vessel_update_fn m_update = nullptr;
+        vessel_update_fn m_frame_update = nullptr;
 
     public:
         vessel(int argc, char* argv[], config config);
@@ -356,6 +427,23 @@ namespace soul {
         static void set_music_volume(float volume);
         static void fade_music(float target_volume, float duration);
 
+        static timeline_log& get_timeline();
+
+        static void set_rewinding(bool active);
+        static bool is_rewinding();
+        static uint32 get_rewind_count();
+        static uint64 get_current_tick();
+        static void clear_rewind_history();
+
+        static bool save_state(uint32 slot = 0);
+        static bool load_state(uint32 slot = 0);
+        static bool has_state(uint32 slot = 0);
+        static void clear_states();
+
+        static bool save_state_file(const char* filepath);
+        static bool load_state_file(const char* filepath);
+
+        void set_frame_update(const vessel_update_fn func) { m_frame_update = func; }
         void set_update(const vessel_update_fn func) { m_update = func; }
         void run() const;
     };

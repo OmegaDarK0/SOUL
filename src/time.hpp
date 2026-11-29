@@ -35,6 +35,8 @@ namespace soul {
         void set_time_scale(float scale);
         void set_max_dt(float max_dt);
         void set_fixed_dt(float fixed_dt);
+        void set_tick(const uint64 tick) { m_metrics.tick = tick; }
+        void reset_accumulator() { m_accumulator = 0.0f; m_metrics.alpha = 0.0f; }
 
         [[nodiscard]] const time_metrics& metrics() const { return m_metrics; }
         [[nodiscard]] float dt() const { return m_metrics.dt; }
