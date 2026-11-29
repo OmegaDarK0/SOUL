@@ -4,6 +4,7 @@
 #include "components.hpp"
 #include "memory.hpp"
 #include "asset.hpp"
+#include "audio.hpp"
 #include "time.hpp"
 #include "input.hpp"
 #include "physics.hpp"
@@ -52,12 +53,16 @@ namespace soul {
             const entity cam = st.world.create_entity();
             st.world.add_component(cam, viewport{ .ppu = st.cfg.ppu });
             st.world.add_component(cam, transform{});
+            st.world.add_component(cam, sound_listener{});
         }
 
         void setup_default_world(state& st) {
             st.world.register_component<viewport>();
             st.world.register_component<transform>();
             st.world.register_component<text>();
+
+            st.world.register_component<sound_listener>();
+            st.world.register_component<sound_emitter>();
 
             st.world.set_context<cfg::window>({
                 .logic_width  = st.cfg.logic_width,
@@ -70,6 +75,7 @@ namespace soul {
             st.world.set_context<time_metrics>(st.timer.metrics());
 
             spawn_default_camera(st);
+            audio::bind_events(st.events);
         }
     }
 
@@ -131,6 +137,7 @@ namespace soul {
 
         s_state->events.init(s_state->cfg.max_events, reinterpret_cast<arena*>(engine_arena));
         s_state->assets.init(s_state->cfg.max_assets, engine_arena);
+        audio::init(s_state->cfg.max_audio_queue, engine_arena);
         scene::init(s_state->cfg.max_entities, s_state->cfg.grid_width, s_state->cfg.grid_height, s_state->cfg.cell_size, engine_arena);
         collision::init(s_state->cfg.max_entities, engine_arena);
         render::init(s_state->cfg.max_render_commands, engine_arena);
@@ -163,6 +170,8 @@ namespace soul {
     vessel::~vessel() {
         job::exit();
         if (s_state != nullptr) {
+            audio::stop_all_emitters(s_state->world);
+            audio::stop_music();
             s_state->assets.exit();
             SOUL_LOG_INFO("SOUL exited.");
             void_log_flush();
@@ -189,6 +198,61 @@ namespace soul {
     void vessel::release_texture(const asset handle) {
         SOUL_ASSERT(s_state != nullptr);
         s_state->assets.release_texture(handle);
+    }
+
+    asset vessel::load_sound(const char* name) {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->assets.load_sound(name);
+    }
+
+    void vessel::release_sound(const asset handle) {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->assets.release_sound(handle);
+    }
+
+    asset vessel::load_music(const char* name) {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->assets.load_music(name);
+    }
+
+    void vessel::release_music(const asset handle) {
+        SOUL_ASSERT(s_state != nullptr);
+        s_state->assets.release_music(handle);
+    }
+
+    void vessel::play_music(const asset handle, const bool loop) {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::play_music(s_state->assets, handle, loop);
+    }
+
+    void vessel::stop_music() {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::stop_music();
+    }
+
+    void vessel::pause_music() {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::pause_music();
+    }
+
+    void vessel::resume_music() {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::resume_music();
+    }
+
+    void vessel::set_master_volume(const float volume) {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::set_master_volume(volume);
+    }
+
+    void vessel::set_music_volume(const float volume) {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::set_music_volume(volume);
+    }
+
+    void vessel::fade_music(const float target_volume, const float duration) {
+        SOUL_ASSERT(s_state != nullptr);
+        audio::fade_music(target_volume, duration);
     }
 
     const window* vessel::get_window() {
@@ -223,6 +287,8 @@ namespace soul {
     void vessel::reset_stage() {
         SOUL_ASSERT(s_state != nullptr);
         s_state->events.clear();
+        audio::clear_pending();
+        audio::stop_all_emitters(s_state->world);
         s_state->world.clear_entities();
         void_arena_reset(s_state->arenas.stage);
         spawn_default_camera(*s_state);
@@ -232,10 +298,12 @@ namespace soul {
     void vessel::reset_world(const bool clear_subscribers) {
         SOUL_ASSERT(s_state != nullptr);
         s_state->events.clear();
+        audio::clear_pending();
         if (clear_subscribers) {
             s_state->events.clear_subscribers();
         }
         void_arena_reset(s_state->arenas.stage);
+        audio::stop_all_emitters(s_state->world);
         void_arena_reset(s_state->arenas.world);
         s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(s_state->arenas.world));
         setup_default_world(*s_state);
@@ -284,8 +352,10 @@ namespace soul {
             scene::update(s_state->world);
             collision::update(s_state->world, s_state->events, s_state->arenas.frame);
             s_state->events.dispatch(s_state->world);
+            audio::stop_destroyed(s_state->world);
             s_state->world.flush_destroyed();
             camera::update(s_state->world);
+            audio::update(s_state->world, s_state->assets, dt);
             render::update(s_state->world, s_state->window, s_state->assets);
 
             void_log_flush();

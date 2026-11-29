@@ -72,19 +72,40 @@ static void update_fps_hud(registry& world) {
 // GAME 1: SANDBOX
 // ============================================================================
 
+namespace {
+    struct sandbox_audio {
+        asset sfx_correct = {};
+        asset sfx_incorrect = {};
+        asset sfx_flames = {};
+        asset sfx_quake = {};
+        asset sfx_thunder = {};
+    };
+}
+
 static void on_sandbox_collision(registry& world, const collision_event& ev) {
     const bool a_is_player = world.has_component<controller::player>(ev.a);
     const bool b_is_player = world.has_component<controller::player>(ev.b);
     if (!a_is_player && !b_is_player) return;
 
     const entity player = a_is_player ? ev.a : ev.b;
+    const entity other  = a_is_player ? ev.b : ev.a;
+    const auto& sfx = world.get_context<sandbox_audio>();
+    const vec3f pos = world.get_component<transform>(other).position;
+
     auto& spr = world.get_component<sprite>(player);
     if (ev.is_trigger) {
-        const entity zone = a_is_player ? ev.b : ev.a;
-        world.queue_destroy(zone);
+        world.queue_destroy(other);
         spr.tint = {.r = 0.2f, .g = 0.9f, .b = 0.4f, .a = 1.0f};
+        vessel::get_events().publish(sound_event{
+            .params = { .sound = sfx.sfx_correct, .spatial = true },
+            .position = pos
+        });
     } else {
         spr.tint = {.r = 0.9f, .g = 0.2f, .b = 0.2f, .a = 1.0f};
+        vessel::get_events().publish(sound_event{
+            .params = { .sound = sfx.sfx_incorrect, .volume = 0.6f, .cooldown = 1.0f, .spatial = true },
+            .position = pos
+        });
     }
 }
 
@@ -132,6 +153,23 @@ static void game_sandbox_init(registry& world) {
     world.add_component(zone, body{ .imass = 0.0f, .bounciness = 0.0f, .is_ghost = true });
 
     vessel::get_events().subscribe<collision_event>(on_sandbox_collision);
+
+    const sandbox_audio sfx{
+        .sfx_correct = vessel::load_sound("assets/correct.wav"),
+        .sfx_incorrect = vessel::load_sound("assets/incorrect.wav"),
+        .sfx_flames = vessel::load_sound("assets/flames.wav"),
+        .sfx_quake = vessel::load_sound("assets/quake.wav"),
+        .sfx_thunder = vessel::load_sound("assets/thunder.wav")
+    };
+    world.set_context(sfx);
+
+    world.add_component(player, sound_listener{ .max_distance = 8.0f, .speed_of_sound = 0.0f, .priority = 1 });
+
+    world.add_component(zone, sound_emitter{
+      .params = { .sound = sfx.sfx_quake, .volume = 1.0f, .cooldown = 1.0f, .spatial = true },
+      .loop = true,
+      .play = true
+  });
 }
 
 static void game_sandbox_update(registry& world, const float dt) {

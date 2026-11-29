@@ -294,6 +294,7 @@ namespace soul {
         float fixed_dt = 1.0f / 60.0f;
 
         uint32 max_events = 512;
+        uint32 max_audio_queue = 64;
     };
 
     using vessel_update_fn = void (*)(registry& world, float dt);
@@ -327,6 +328,19 @@ namespace soul {
 
         static void reset_stage();
         static void reset_world(bool clear_subscribers = false);
+
+        static asset load_sound(const char* name);
+        static void release_sound(asset handle);
+        static asset load_music(const char* name);
+        static void release_music(asset handle);
+
+        static void play_music(asset handle, bool loop = true);
+        static void stop_music();
+        static void pause_music();
+        static void resume_music();
+        static void set_master_volume(float volume);
+        static void set_music_volume(float volume);
+        static void fade_music(float target_volume, float duration);
 
         void set_update(const vessel_update_fn func) { m_update = func; }
         void run() const;

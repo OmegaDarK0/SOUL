@@ -114,6 +114,34 @@ namespace soul {
         bool is_trigger = false;
     };
 
+    struct sound_listener {
+        float max_distance = 25.0f;
+        float speed_of_sound = 0.0f;
+        int32 priority = 0;
+        bool active = true;
+    };
+
+    struct sound_params {
+        asset sound = {};
+        float volume = 1.0f;
+        float max_distance = 0.0f;
+        float cooldown = 0.0f;
+        bool spatial = true;
+    };
+
+    struct sound_emitter {
+        sound_params params = {};
+        float timer = 0.0f;
+        int32 channel = -1;
+        bool loop = false;
+        bool play = false;
+    };
+
+    struct sound_event {
+        sound_params params = {};
+        vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
+    };
+
 }
 
 #endif //SOUL_COMPONENTS_HPP
