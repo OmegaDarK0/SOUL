@@ -28,7 +28,7 @@ static void setup_world_backgrounds(registry& world) {
 static void spawn_wall(registry& world, const float x, const float y, const float w, const float h) {
     const entity wall = world.create_entity();
     world.add_component(wall, transform{ .position = {.x = x, .y = y, .z = 0.0f} });
-    world.add_component(wall, size{ .dimension = {.x = w, .y = h} });
+    world.add_component(wall, collider{ .dimension = {.x = w, .y = h} });
     world.add_component(wall, sprite{
         .tint = {.r = 0.2f, .g = 0.2f, .b = 0.2f, .a = 1.0f},
         .dimension = {.x = w, .y = h}
@@ -49,21 +49,22 @@ static void setup_fps_hud(registry& world) {
         .position = {.x = 12.0f, .y = 12.0f, .z = 100.0f}
     });
 
+    world.add_component(hud, screen_space{});
+
     text fps_text{
         .font = { .texture = font_tex },
         .tint = {.r = 0.0f, .g = 1.0f, .b = 0.4f, .a = 1.0f},
         .scale = 2.0f,
-        .letter_spacing = 0.5f,
-        .screen_space = true
+        .letter_spacing = 0.5f
     };
-    fps_text.set("FPS: --");
+    set_text(fps_text, "FPS: --");
     world.add_component(hud, fps_text);
 }
 
 static void update_fps_hud(registry& world) {
     const auto& tm = world.get_context<time_metrics>();
     for (const entity e : world.get_view<hud_fps, text>()) {
-        world.get_component<text>(e).format("FPS: %.0f (%.2f ms)\nFrames: %" PRIu64,
+        format_text(world.get_component<text>(e), "FPS: %.0f (%.2f ms)\nFrames: %" PRIu64,
                                             tm.fps, tm.frame_ms, tm.frame_count);
     }
 }
@@ -116,7 +117,7 @@ static void game_sandbox_init(registry& world) {
     world.add_component(player, controller::player{});
     world.add_component(player, transform{});
     world.add_component(player, velocity{ .speed = 8.0f });
-    world.add_component(player, size{ .dimension = {.x = 1.0f, .y = 1.0f} });
+    world.add_component(player, collider{ .dimension = {.x = 1.0f, .y = 1.0f} });
     world.add_component(player, sprite{
         .tint = {.r = 0.8f, .g = 0.5f, .b = 0.1f, .a = 1.0f},
         .dimension = {.x = 1.0f, .y = 1.0f}
@@ -126,7 +127,7 @@ static void game_sandbox_init(registry& world) {
     const entity wall1 = world.create_entity();
     world.add_component(wall1, transform{ .position = {.x = 3.0f, .y = 2.0f, .z = 0.0f} });
     world.add_component(wall1, velocity{ .direction = {.x = 0.0f, .y = 1.0f, .z = 0.0f}, .speed = 4.0f });
-    world.add_component(wall1, size{ .dimension = {.x = 3.0f, .y = 1.0f} });
+    world.add_component(wall1, collider{ .dimension = {.x = 3.0f, .y = 1.0f} });
     world.add_component(wall1, sprite{
         .tint = {.r = 0.2f, .g = 0.5f, .b = 0.9f, .a = 1.0f},
         .dimension = {.x = 3.0f, .y = 1.0f}
@@ -136,7 +137,7 @@ static void game_sandbox_init(registry& world) {
     const entity wall2 = world.create_entity();
     world.add_component(wall2, transform{ .position = {.x = 2.0f, .y = 3.0f, .z = 0.0f} });
     world.add_component(wall2, velocity{ .direction = {.x = 1.0f, .y = 0.0f, .z = 0.0f}, .speed = 4.0f });
-    world.add_component(wall2, size{ .dimension = {.x = 1.0f, .y = 3.0f} });
+    world.add_component(wall2, collider{ .dimension = {.x = 1.0f, .y = 3.0f} });
     world.add_component(wall2, sprite{
         .tint = {.r = 0.2f, .g = 0.5f, .b = 0.9f, .a = 1.0f},
         .dimension = {.x = 1.0f, .y = 3.0f}
@@ -145,12 +146,12 @@ static void game_sandbox_init(registry& world) {
 
     const entity zone = world.create_entity();
     world.add_component(zone, transform{ .position = {.x = -3.0f, .y = 0.0f, .z = -1.0f} });
-    world.add_component(zone, size{ .dimension = {.x = 2.0f, .y = 2.0f} });
+    world.add_component(zone, collider{ .dimension = {.x = 2.0f, .y = 2.0f} });
     world.add_component(zone, sprite{
         .tint = {.r = 0.2f, .g = 0.9f, .b = 0.4f, .a = 0.35f},
         .dimension = {.x = 2.0f, .y = 2.0f}
     });
-    world.add_component(zone, body{ .imass = 0.0f, .bounciness = 0.0f, .is_ghost = true });
+    world.add_component(zone, trigger{});
 
     vessel::get_events().subscribe<collision_event>(on_sandbox_collision);
 
@@ -170,6 +171,30 @@ static void game_sandbox_init(registry& world) {
       .loop = true,
       .play = true
   });
+
+    const entity anim_demo = world.create_entity();
+    world.add_component(anim_demo, transform{ .position = {.x = -4.0f, .y = -2.5f, .z = 2.0f} });
+    world.add_component(anim_demo, sprite{
+        .texture = vessel::load_texture("assets/bitmap.png"),
+        .tint = {.r = 0.3f, .g = 0.9f, .b = 1.0f, .a = 1.0f},
+        .dimension = {.x = 1.0f, .y = 1.0f}
+    });
+    world.add_component(anim_demo, sprite_region{});
+    world.add_component(anim_demo, render_state{ .blend = blend_mode::add, .filter = filter_mode::nearest });
+    world.add_component(anim_demo, animator{
+        .frame_duration = 0.12f, .frame_width = 8, .frame_height = 8,
+        .columns = 16, .start_frame = 33, // 'A'..'Z'
+        .frame_count = 26
+    });
+
+    const entity hud_bg = world.create_entity();
+    world.add_component(hud_bg, screen_space{});
+    world.add_component(hud_bg, transform{ .position = {.x = 8.0f, .y = 8.0f, .z = 90.0f} });
+    world.add_component(hud_bg, sprite{
+        .tint = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 0.55f},
+        .dimension = {.x = 300.0f, .y = 48.0f},
+        .pivot = {.x = 0.0f, .y = 0.0f}
+    });
 }
 
 static void game_sandbox_update(registry& world, const float dt) {
@@ -208,7 +233,7 @@ static void game_kinetik_init(registry& world) {
         const vec3f dir = vec3f{.x = rand_unit() * 2.0f - 1.0f, .y = rand_unit() * 2.0f - 1.0f, .z = 0.0f}.unit();
 
         world.add_component(box, transform{ .position = {.x = rx, .y = ry, .z = 0.0f} });
-        world.add_component(box, size{ .dimension = {.x = 0.3f, .y = 0.3f} });
+        world.add_component(box, collider{ .dimension = {.x = 0.3f, .y = 0.3f} });
         world.add_component(box, velocity{ .direction = dir, .speed = 6.0f });
         world.add_component(box, body{ .imass = 1.0f, .bounciness = 1.0f });
         world.add_component(box, sprite{
@@ -243,7 +268,7 @@ static void game_survival_init(registry& world) {
     world.add_component(player, controller::player{});
     world.add_component(player, transform{ .position = {.x = 0.0f, .y = 0.0f, .z = 0.0f} });
     world.add_component(player, velocity{ .speed = 10.0f });
-    world.add_component(player, size{ .dimension = {.x = 0.8f, .y = 0.8f} });
+    world.add_component(player, collider{ .dimension = {.x = 0.8f, .y = 0.8f} });
     world.add_component(player, sprite{
         .tint = {.r = 0.2f, .g = 0.8f, .b = 0.4f, .a = 1.0f},
         .dimension = {.x = 0.8f, .y = 0.8f}
@@ -256,7 +281,7 @@ static void game_survival_init(registry& world) {
         const float start_y = i < 2 ? -3.0f : 3.0f;
 
         world.add_component(enemy, transform{ .position = {.x = start_x, .y = start_y, .z = 0.0f} });
-        world.add_component(enemy, size{ .dimension = {.x = 1.5f, .y = 1.5f} });
+        world.add_component(enemy, collider{ .dimension = {.x = 1.5f, .y = 1.5f} });
         world.add_component(enemy, sprite{
             .tint = {.r = 0.9f, .g = 0.1f, .b = 0.2f, .a = 1.0f},
             .dimension = {.x = 1.5f, .y = 1.5f}
@@ -312,10 +337,6 @@ int main(const int argc, char* argv[]) {
     });
 
     registry& world = vessel::get_world();
-    world.register_component<velocity>();
-    world.register_component<body>();
-    world.register_component<size>();
-    world.register_component<sprite>();
     world.register_component<controller::player>();
     world.register_component<hud_fps>();
 

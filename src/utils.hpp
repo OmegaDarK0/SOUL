@@ -5,14 +5,14 @@
 
 namespace soul::utils {
 
-    inline bool check_aabb(const vec3f& pos1, const vec3f& scale1, const size& s1,
-                           const vec3f& pos2, const vec3f& scale2, const size& s2,
+    inline bool check_aabb(const vec3f& pos1, const vec3f& scale1, const collider& c1,
+                           const vec3f& pos2, const vec3f& scale2, const collider& c2,
                            float& out_overlap_x, float& out_overlap_y,
                            float& out_dx, float& out_dy) {
-        const float half_w1 = s1.dimension.x * scale1.x * 0.5f;
-        const float half_h1 = s1.dimension.y * scale1.y * 0.5f;
-        const float half_w2 = s2.dimension.x * scale2.x * 0.5f;
-        const float half_h2 = s2.dimension.y * scale2.y * 0.5f;
+        const float half_w1 = c1.dimension.x * scale1.x * 0.5f;
+        const float half_h1 = c1.dimension.y * scale1.y * 0.5f;
+        const float half_w2 = c2.dimension.x * scale2.x * 0.5f;
+        const float half_h2 = c2.dimension.y * scale2.y * 0.5f;
 
         out_dx = pos1.x - pos2.x;
         out_dy = pos1.y - pos2.y;
@@ -21,12 +21,12 @@ namespace soul::utils {
         return out_overlap_x > 0.0f && out_overlap_y > 0.0f;
     }
 
-    inline bool check_aabb(const transform& t1, const size& s1,
-                           const transform& t2, const size& s2,
+    inline bool check_aabb(const transform& t1, const collider& c1,
+                           const transform& t2, const collider& c2,
                            float& out_overlap_x, float& out_overlap_y,
                            float& out_dx, float& out_dy) {
-        return check_aabb(t1.position, t1.scale, s1,
-                          t2.position, t2.scale, s2,
+        return check_aabb(t1.position, t1.scale, c1,
+                          t2.position, t2.scale, c2,
                           out_overlap_x, out_overlap_y, out_dx, out_dy);
     }
 

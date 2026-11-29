@@ -11,6 +11,7 @@
 #include "scene.hpp"
 #include "collision.hpp"
 #include "camera.hpp"
+#include "animation.hpp"
 #include "render.hpp"
 #include "job.hpp"
 
@@ -59,8 +60,18 @@ namespace soul {
         void setup_default_world(state& st) {
             st.world.register_component<viewport>();
             st.world.register_component<transform>();
+            st.world.register_component<velocity>();
+            st.world.register_component<collider>();
+            st.world.register_component<body>();
+            st.world.register_component<trigger>();
+            st.world.register_component<sprite>();
+            st.world.register_component<sprite_region>();
+            st.world.register_component<render_state>();
+            st.world.register_component<parallax>();
+            st.world.register_component<animator>();
             st.world.register_component<text>();
-
+            st.world.register_component<screen_space>();
+            st.world.register_component<hidden>();
             st.world.register_component<sound_listener>();
             st.world.register_component<sound_emitter>();
 
@@ -356,6 +367,7 @@ namespace soul {
             s_state->world.flush_destroyed();
             camera::update(s_state->world);
             audio::update(s_state->world, s_state->assets, dt);
+            animation::update(s_state->world, dt);
             render::update(s_state->world, s_state->window, s_state->assets);
 
             void_log_flush();

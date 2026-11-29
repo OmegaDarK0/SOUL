@@ -20,11 +20,55 @@ namespace soul {
             float w = 0.0f, h = 0.0f;
             float pivot_x = 0.5f, pivot_y = 0.5f;
             double angle = 0.0;
+            vec4i src_rect = {};
             color_u8 tint = {};
             asset texture = {};
             VoidFlipMode flip = VOID_FLIP_NONE;
+            VoidBlendMode blend = VOID_BLEND_BLEND;
+            VoidFilterMode filter = VOID_FILTER_NEAREST;
             const text* text_ptr = nullptr;
         };
+
+        render_state get_render_state(const registry& world, const entity e) {
+            return world.has_component<render_state>(e)
+                ? world.get_component<render_state>(e)
+                : render_state{};
+        }
+
+        vec4i get_sprite_region(const registry& world, const entity e) {
+            return world.has_component<sprite_region>(e)
+                ? world.get_component<sprite_region>(e).rect
+                : vec4i{};
+        }
+
+        vec2f get_parallax(const registry& world, const entity e) {
+            return world.has_component<parallax>(e)
+                ? world.get_component<parallax>(e).factor
+                : vec2f{.x = 1.0f, .y = 1.0f};
+        }
+
+        void draw_sprite_command(const VoidWindow* window, const asset_manager& assets, const render_command& cmd) {
+            if (const VoidTexture* texture = assets.get_texture(cmd.texture)) {
+                const bool has_region = cmd.src_rect.z > 0 && cmd.src_rect.w > 0;
+                const int src_x = has_region ? cmd.src_rect.x : 0;
+                const int src_y = has_region ? cmd.src_rect.y : 0;
+                const int src_w = has_region ? cmd.src_rect.z : void_texture_get_width(texture);
+                const int src_h = has_region ? cmd.src_rect.w : void_texture_get_height(texture);
+                const VoidPoint pivot = {.x = cmd.w * cmd.pivot_x, .y = cmd.h * cmd.pivot_y};
+
+                void_texture_set_blend_mode(texture, cmd.blend);
+                void_texture_set_filter(texture, cmd.filter);
+                void_texture_set_color(texture, cmd.tint.r, cmd.tint.g, cmd.tint.b);
+                void_texture_set_alpha(texture, cmd.tint.a);
+                void_texture_draw_ex(window, texture,
+                                     src_x, src_y, src_w, src_h,
+                                     cmd.x, cmd.y, cmd.w, cmd.h,
+                                     cmd.angle, &pivot, cmd.flip);
+            } else {
+                void_render_rect(window, cmd.x, cmd.y, cmd.w, cmd.h,
+                                 cmd.tint.r, cmd.tint.g, cmd.tint.b, cmd.tint.a, true);
+            }
+        }
 
         float measure_line_width(const char* line_start, const text& txt, const float scale_x) {
             uint32 count = 0;
@@ -39,7 +83,7 @@ namespace soul {
 
         void draw_text_command(const VoidWindow* window, const asset_manager& assets, const render_command& cmd) {
             const text* txt = cmd.text_ptr;
-            if (txt == nullptr || !txt->visible || txt->content[0] == '\0' || txt->font.columns == 0) return;
+            if (txt == nullptr || txt->content[0] == '\0' || txt->font.columns == 0) return;
 
             const VoidTexture* texture = assets.get_texture(txt->font.texture);
             if (texture == nullptr) return;
@@ -57,6 +101,8 @@ namespace soul {
                 return txt->align == text_align::center ? cmd.x - line_w * 0.5f : cmd.x - line_w;
             };
 
+            void_texture_set_blend_mode(texture, cmd.blend);
+            void_texture_set_filter(texture, cmd.filter);
             void_texture_set_color(texture, cmd.tint.r, cmd.tint.g, cmd.tint.b);
             void_texture_set_alpha(texture, cmd.tint.a);
 
@@ -88,6 +134,24 @@ namespace soul {
                 cursor_x += step_x;
             }
         }
+
+        void flush_render_queue(const VoidWindow* window, const asset_manager& assets,
+                                render_command* queue, const uint32 count) {
+            if (count == 0) return;
+
+            std::stable_sort(queue, queue + count,
+                             [](const render_command& a, const render_command& b) {
+                                 return a.z < b.z;
+                             });
+
+            for (uint32 i = 0; i < count; ++i) {
+                if (queue[i].kind == render_kind::text) {
+                    draw_text_command(window, assets, queue[i]);
+                } else {
+                    draw_sprite_command(window, assets, queue[i]);
+                }
+            }
+        }
     }
 
     static render_command* s_render_queue = nullptr;
@@ -106,9 +170,12 @@ namespace soul {
 
         for (const entity e : world.get_view<sprite, transform>()) {
             if (cmd_count >= s_max_render_commands) break;
+            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
 
-            const auto&[texture, tint, dimension, offset, pivot, scroll, flip] = world.get_component<sprite>(e);
-            const auto&[position, rotation, scale]  = world.get_component<transform>(e);
+            const auto&[texture, tint, dimension, offset, pivot, flip] = world.get_component<sprite>(e);
+            const auto&[position, rotation, scale] = world.get_component<transform>(e);
+            const auto [blend, filter] = get_render_state(world, e);
+            const vec2f scroll = get_parallax(world, e);
 
             const float size_w = dimension.x * scale.x * view_ppu;
             const float size_h = dimension.y * scale.y * view_ppu;
@@ -118,75 +185,89 @@ namespace soul {
             const float screen_y = (world_y - view_y * scroll.y) * view_ppu + center_y - size_h * pivot.y;
 
             s_render_queue[cmd_count++] = {
+                .kind = render_kind::sprite,
                 .x = screen_x, .y = screen_y, .z = position.z,
                 .w = size_w, .h = size_h,
                 .pivot_x = pivot.x, .pivot_y = pivot.y,
                 .angle = static_cast<double>(rotation.z),
+                .src_rect = get_sprite_region(world, e),
                 .tint = utils::to_u8(tint),
                 .texture = texture,
-                .flip = static_cast<VoidFlipMode>(flip)
+                .flip = static_cast<VoidFlipMode>(flip),
+                .blend = static_cast<VoidBlendMode>(blend),
+                .filter = static_cast<VoidFilterMode>(filter)
             };
         }
 
         for (const entity e : world.get_view<text, transform>()) {
             if (cmd_count >= s_max_render_commands) break;
+            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
 
             const auto& txt = world.get_component<text>(e);
-            if (!txt.visible || txt.screen_space || txt.content[0] == '\0') continue;
+            if (txt.content[0] == '\0') continue;
 
             const auto&[position, rotation, scale] = world.get_component<transform>(e);
-            const float screen_x = (position.x + txt.offset.x - view_x) * view_ppu + center_x;
-            const float screen_y = (position.y + txt.offset.y - view_y) * view_ppu + center_y;
+            const auto [blend, filter] = get_render_state(world, e);
+
+            const vec2f scroll = get_parallax(world, e);
+            const float screen_x = (position.x + txt.offset.x - view_x * scroll.x) * view_ppu + center_x;
+            const float screen_y = (position.y + txt.offset.y - view_y * scroll.y) * view_ppu + center_y;
 
             s_render_queue[cmd_count++] = {
                 .kind = render_kind::text,
                 .x = screen_x, .y = screen_y, .z = position.z,
                 .w = txt.scale * scale.x, .h = txt.scale * scale.y,
                 .tint = utils::to_u8(txt.tint),
+                .blend = static_cast<VoidBlendMode>(blend),
+                .filter = static_cast<VoidFilterMode>(filter),
                 .text_ptr = &txt
             };
         }
 
-        std::stable_sort(s_render_queue, s_render_queue + cmd_count,
-                         [](const render_command& a, const render_command& b) {
-                             return a.z < b.z;
-                         });
-
-        for (uint32 i = 0; i < cmd_count; ++i) {
-            const auto& cmd = s_render_queue[i];
-            if (cmd.kind == render_kind::text) {
-                draw_text_command(window, assets, cmd);
-                continue;
-            }
-
-            if (const VoidTexture* texture = assets.get_texture(cmd.texture)) {
-                const int tex_w = void_texture_get_width(texture);
-                const int tex_h = void_texture_get_height(texture);
-                const VoidPoint pivot = {.x = cmd.w * cmd.pivot_x, .y = cmd.h * cmd.pivot_y};
-
-                void_texture_set_color(texture, cmd.tint.r, cmd.tint.g, cmd.tint.b);
-                void_texture_set_alpha(texture, cmd.tint.a);
-                void_texture_draw_ex(window, texture,
-                                     0, 0, tex_w, tex_h,
-                                     cmd.x, cmd.y, cmd.w, cmd.h,
-                                     cmd.angle, &pivot, cmd.flip);
-            } else {
-                void_render_rect(window, cmd.x, cmd.y, cmd.w, cmd.h,
-                                 cmd.tint.r, cmd.tint.g, cmd.tint.b, cmd.tint.a, true);
-            }
-        }
+        flush_render_queue(window, assets, s_render_queue, cmd_count);
     }
 
     void render::draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets) {
         uint32 cmd_count = 0;
 
-        for (const entity e : world.get_view<text, transform>()) {
+        for (const entity e : world.get_view<sprite, transform, screen_space>()) {
             if (cmd_count >= s_max_render_commands) break;
+            if (world.has_component<hidden>(e)) continue;
+
+            const auto&[texture, tint, dimension, offset, pivot, flip] = world.get_component<sprite>(e);
+            const auto&[position, rotation, scale] = world.get_component<transform>(e);
+            const auto [blend, filter] = get_render_state(world, e);
+
+            const float size_w = dimension.x * scale.x;
+            const float size_h = dimension.y * scale.y;
+            const float screen_x = position.x + offset.x - size_w * pivot.x;
+            const float screen_y = position.y + offset.y - size_h * pivot.y;
+
+            s_render_queue[cmd_count++] = {
+                .kind = render_kind::sprite,
+                .x = screen_x, .y = screen_y, .z = position.z,
+                .w = size_w, .h = size_h,
+                .pivot_x = pivot.x, .pivot_y = pivot.y,
+                .angle = static_cast<double>(rotation.z),
+                .src_rect = get_sprite_region(world, e),
+                .tint = utils::to_u8(tint),
+                .texture = texture,
+                .flip = static_cast<VoidFlipMode>(flip),
+                .blend = static_cast<VoidBlendMode>(blend),
+                .filter = static_cast<VoidFilterMode>(filter)
+            };
+        }
+
+        for (const entity e : world.get_view<text, transform, screen_space>()) {
+            if (cmd_count >= s_max_render_commands) break;
+            if (world.has_component<hidden>(e)) continue;
 
             const auto& txt = world.get_component<text>(e);
-            if (!txt.visible || !txt.screen_space || txt.content[0] == '\0') continue;
+            if (txt.content[0] == '\0') continue;
 
             const auto&[position, rotation, scale] = world.get_component<transform>(e);
+            const auto [blend, filter] = get_render_state(world, e);
+
             s_render_queue[cmd_count++] = {
                 .kind = render_kind::text,
                 .x = position.x + txt.offset.x,
@@ -195,20 +276,13 @@ namespace soul {
                 .w = txt.scale * scale.x,
                 .h = txt.scale * scale.y,
                 .tint = utils::to_u8(txt.tint),
+                .blend = static_cast<VoidBlendMode>(blend),
+                .filter = static_cast<VoidFilterMode>(filter),
                 .text_ptr = &txt
             };
         }
 
-        if (cmd_count == 0) return;
-
-        std::stable_sort(s_render_queue, s_render_queue + cmd_count,
-                         [](const render_command& a, const render_command& b) {
-                             return a.z < b.z;
-                         });
-
-        for (uint32 i = 0; i < cmd_count; ++i) {
-            draw_text_command(window, assets, s_render_queue[i]);
-        }
+        flush_render_queue(window, assets, s_render_queue, cmd_count);
     }
 
     void render::draw_debug(registry& world, const VoidWindow* window,
@@ -235,23 +309,27 @@ namespace soul {
         }
 
         for (const entity e : world.get_view<transform, sprite>()) {
+            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
+
             const auto& t = world.get_component<transform>(e);
             const auto& s = world.get_component<sprite>(e);
+            const vec2f scroll = get_parallax(world, e);
             const float w = s.dimension.x * t.scale.x * view_ppu;
             const float h = s.dimension.y * t.scale.y * view_ppu;
-            const float x = (t.position.x + s.offset.x - view_x * s.scroll.x) * view_ppu + center_x - w * s.pivot.x;
-            const float y = (t.position.y + s.offset.y - view_y * s.scroll.y) * view_ppu + center_y - h * s.pivot.y;
+            const float x = (t.position.x + s.offset.x - view_x * scroll.x) * view_ppu + center_x - w * s.pivot.x;
+            const float y = (t.position.y + s.offset.y - view_y * scroll.y) * view_ppu + center_y - h * s.pivot.y;
             void_render_rect(window, x, y, w, h, 0, 255, 0, 255, false);
         }
 
-        for (const entity e : world.get_view<transform, size>()) {
+        for (const entity e : world.get_view<transform, collider>()) {
             const auto& t = world.get_component<transform>(e);
-            const auto&[dimension] = world.get_component<size>(e);
+            const auto&[dimension] = world.get_component<collider>(e);
+            const bool is_trig = world.has_component<trigger>(e);
             const float w = dimension.x * t.scale.x * view_ppu;
             const float h = dimension.y * t.scale.y * view_ppu;
             const float x = (t.position.x - view_x) * view_ppu + center_x - w * 0.5f;
             const float y = (t.position.y - view_y) * view_ppu + center_y - h * 0.5f;
-            void_render_rect(window, x, y, w, h, 255, 0, 0, 255, false);
+            void_render_rect(window, x, y, w, h, 255, is_trig ? 220 : 0, 0, 255, false);
         }
     }
 

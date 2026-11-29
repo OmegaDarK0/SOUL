@@ -19,7 +19,7 @@ namespace soul {
         static uint32 max_cells;
 
         static void init(uint32 max_entities, uint32 grid_w, uint32 grid_h, float cell_s, VoidArena* arena = nullptr);
-        static void get_cell_range(const vec3f& pos, const vec3f& scale, const size& s,
+        static void get_cell_range(const vec3f& pos, const vec3f& scale, const collider& c,
                                    int32& out_min_x, int32& out_min_y,
                                    int32& out_max_x, int32& out_max_y);
         static void build_spatial_grid(registry& world);

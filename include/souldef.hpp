@@ -85,12 +85,51 @@ namespace soul {
         return static_cast<render_flags>(static_cast<uint32>(a) | static_cast<uint32>(b));
     }
 
-    enum class flip_mode : uint32 {
+    enum class flip_mode : uint8 {
         none = 0,
         horizontal = 1u << 0,
         vertical = 1u << 1,
         both = 3u
     };
+
+    enum class blend_mode : uint8 {
+        none = 0x00,
+        blend = 0x01,
+        add = 0x02,
+        mod = 0x04,
+        mul = 0x08,
+        premul = 0x10,
+        add_premul = 0x20
+    };
+
+    enum class filter_mode : uint8 {
+        nearest = 0,
+        linear = 1,
+        best = 2
+    };
+
+    enum class animator_flags : uint8 {
+        none     = 0,
+        playing  = 1u << 0,
+        loop     = 1u << 1,
+        finished = 1u << 2
+    };
+
+    constexpr animator_flags operator|(const animator_flags a, const animator_flags b) {
+        return static_cast<animator_flags>(static_cast<uint8>(a) | static_cast<uint8>(b));
+    }
+
+    constexpr animator_flags operator&(const animator_flags a, const animator_flags b) {
+        return static_cast<animator_flags>(static_cast<uint8>(a) & static_cast<uint8>(b));
+    }
+
+    constexpr animator_flags operator~(const animator_flags a) {
+        return static_cast<animator_flags>(~static_cast<uint8>(a));
+    }
+
+    [[nodiscard]] constexpr bool has_flag(const animator_flags value, const animator_flags flag) {
+        return (static_cast<uint8>(value) & static_cast<uint8>(flag)) != 0;
+    }
 
     enum class log_level : uint8 {
         debug = 0,

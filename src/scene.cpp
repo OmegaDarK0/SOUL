@@ -29,13 +29,13 @@ namespace soul {
         SOUL_ASSERT(s_entries != nullptr && s_cell_starts != nullptr && s_cell_counts != nullptr);
     }
 
-    void scene::get_cell_range(const vec3f& pos, const vec3f& scale, const size& s,
+    void scene::get_cell_range(const vec3f& pos, const vec3f& scale, const collider& c,
                                int32& out_min_x, int32& out_min_y,
                                int32& out_max_x, int32& out_max_y) {
         const float half_grid_w = static_cast<float>(grid_width) * cell_size * 0.5f;
         const float half_grid_h = static_cast<float>(grid_height) * cell_size * 0.5f;
-        const float half_w = s.dimension.x * scale.x * 0.5f;
-        const float half_h = s.dimension.y * scale.y * 0.5f;
+        const float half_w = c.dimension.x * scale.x * 0.5f;
+        const float half_h = c.dimension.y * scale.y * 0.5f;
 
         const int32 max_cx = static_cast<int32>(grid_width) - 1;
         const int32 max_cy = static_cast<int32>(grid_height) - 1;
@@ -58,12 +58,12 @@ namespace soul {
             s_cell_counts[i] = 0;
         }
 
-        for (const entity e : world.get_view<transform, body, size>()) {
+        for (const entity e : world.get_view<transform, collider>()) {
             const auto& t = world.get_component<transform>(e);
-            const auto& s = world.get_component<size>(e);
+            const auto& c = world.get_component<collider>(e);
 
             int32 min_x = 0, min_y = 0, max_x = 0, max_y = 0;
-            get_cell_range(t.position, t.scale, s, min_x, min_y, max_x, max_y);
+            get_cell_range(t.position, t.scale, c, min_x, min_y, max_x, max_y);
 
             for (int32 cy = min_y; cy <= max_y; ++cy) {
                 for (int32 cx = min_x; cx <= max_x; ++cx) {
