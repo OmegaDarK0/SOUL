@@ -4,6 +4,7 @@
 #include "void.h"
 #include "soul.hpp"
 #include "asset.hpp"
+#include "memory.hpp"
 
 namespace soul {
 
@@ -16,12 +17,9 @@ namespace soul {
         static void draw_entities(registry& world, const VoidWindow* window, const asset_manager& assets,
                                   float view_x, float view_y, float view_ppu,
                                   float center_x, float center_y, asset filter_target = {});
-        static void draw_debug(registry& world, const VoidWindow* window,
-                               float view_x, float view_y, float view_ppu,
-                               float center_x, float center_y);
         static void draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets,
                             asset filter_target = {});
-        static void update(registry& world, VoidWindow* window, asset_manager& assets);
+        static void update(registry& world, VoidWindow* window, asset_manager& assets, const memory_arenas& arenas);
     };
 
 }

@@ -2,9 +2,8 @@
 #include "render.hpp"
 #include "components.hpp"
 #include "memory.hpp"
-#include "scene.hpp"
-#include "input.hpp"
 #include "utils.hpp"
+#include "debug.hpp"
 
 namespace soul {
 
@@ -355,55 +354,7 @@ namespace soul {
         flush_render_queue(window, assets, s_render_queue, cmd_count);
     }
 
-    void render::draw_debug(registry& world, const VoidWindow* window,
-                            const float view_x, const float view_y, const float view_ppu,
-                            const float center_x, const float center_y) {
-        const float half_grid_w = static_cast<float>(scene::grid_width) * scene::cell_size * 0.5f;
-        const float half_grid_h = static_cast<float>(scene::grid_height) * scene::cell_size * 0.5f;
-        const float start_x = -half_grid_w;
-        const float start_y = -half_grid_h;
-
-        for (uint32 i = 0; i <= scene::grid_width; ++i) {
-            const float world_x = start_x + static_cast<float>(i) * scene::cell_size;
-            const float screen_x = (world_x - view_x) * view_ppu + center_x;
-            const float screen_y_start = (start_y - view_y) * view_ppu + center_y;
-            const float screen_y_end = (start_y + static_cast<float>(scene::grid_height) * scene::cell_size - view_y) * view_ppu + center_y;
-            void_render_line(window, screen_x, screen_y_start, screen_x, screen_y_end, 50, 50, 50, 255);
-        }
-        for (uint32 i = 0; i <= scene::grid_height; ++i) {
-            const float world_y = start_y + static_cast<float>(i) * scene::cell_size;
-            const float screen_y = (world_y - view_y) * view_ppu + center_y;
-            const float screen_x_start = (start_x - view_x) * view_ppu + center_x;
-            const float screen_x_end = (start_x + static_cast<float>(scene::grid_width) * scene::cell_size - view_x) * view_ppu + center_x;
-            void_render_line(window, screen_x_start, screen_y, screen_x_end, screen_y, 50, 50, 50, 255);
-        }
-
-        for (const entity e : world.get_view<transform, sprite>()) {
-            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
-
-            const auto& t = world.get_component<transform>(e);
-            const auto& s = world.get_component<sprite>(e);
-            const vec2f scroll = get_parallax(world, e);
-            const float w = s.dimension.x * t.scale.x * view_ppu;
-            const float h = s.dimension.y * t.scale.y * view_ppu;
-            const float x = (t.position.x + s.offset.x - view_x * scroll.x) * view_ppu + center_x - w * s.pivot.x;
-            const float y = (t.position.y + s.offset.y - view_y * scroll.y) * view_ppu + center_y - h * s.pivot.y;
-            void_render_rect(window, x, y, w, h, 0, 255, 0, 255, false);
-        }
-
-        for (const entity e : world.get_view<transform, collider>()) {
-            const auto& t = world.get_component<transform>(e);
-            const auto&[dimension] = world.get_component<collider>(e);
-            const bool is_trig = world.has_component<trigger>(e);
-            const float w = dimension.x * t.scale.x * view_ppu;
-            const float h = dimension.y * t.scale.y * view_ppu;
-            const float x = (t.position.x - view_x) * view_ppu + center_x - w * 0.5f;
-            const float y = (t.position.y - view_y) * view_ppu + center_y - h * 0.5f;
-            void_render_rect(window, x, y, w, h, 255, is_trig ? 220 : 0, 0, 255, false);
-        }
-    }
-
-    void render::update(registry& world, VoidWindow* window, asset_manager& assets) {
+    void render::update(registry& world, VoidWindow* window, asset_manager& assets, const memory_arenas& arenas) {
         const auto [logic_width, logic_height] = world.get_context<cfg::window>();
 
         float view_x = 0.0f;
@@ -460,15 +411,16 @@ namespace soul {
 
         draw_entities(world, window, assets, view_x, view_y, view_ppu, center_x, center_y);
 
-#ifndef NDEBUG
-        if (input::is_debug_enabled()) {
-            draw_debug(world, window, view_x, view_y, view_ppu, center_x, center_y);
+        if (debug::is_enabled()) {
+            debug::draw_world(world, window, view_x, view_y, view_ppu, center_x, center_y);
         }
-#endif
 
         draw_ui(world, window, assets);
 
+        if (debug::is_enabled()) {
+            debug::draw_status_bar(world, window, arenas);
+        }
+
         void_render_present(window);
     }
-
 }

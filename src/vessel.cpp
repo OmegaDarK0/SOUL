@@ -16,6 +16,7 @@
 #include "animation.hpp"
 #include "render.hpp"
 #include "job.hpp"
+#include "debug.hpp"
 
 namespace soul {
 
@@ -212,6 +213,7 @@ namespace soul {
         if (s_state != nullptr) {
             audio::stop_all_emitters(s_state->world);
             audio::stop_music();
+            debug::exit();
             s_state->assets.exit();
             SOUL_LOG_INFO("SOUL exited.");
             void_log_flush();
@@ -599,6 +601,14 @@ namespace soul {
         return true;
     }
 
+    void vessel::set_debug_overlay(const bool enabled) {
+        debug::set_enabled(enabled);
+    }
+
+    bool vessel::is_debug_overlay_enabled() {
+        return debug::is_enabled();
+    }
+
     void vessel::run() const {
         SOUL_ASSERT(s_state != nullptr);
         s_state->timer.reset();
@@ -622,8 +632,6 @@ namespace soul {
                     break;
                 }
             }
-
-            input::process_global_controls(s_state->world);
 
             const float fixed_dt = s_state->timer.fixed_dt();
 
@@ -706,7 +714,7 @@ namespace soul {
             if (!s_state->rewinding) {
                 audio::update(s_state->world, s_state->assets, dt);
             }
-            render::update(s_state->world, s_state->window, s_state->assets);
+            render::update(s_state->world, s_state->window, s_state->assets, s_state->arenas);
 
             void_log_flush();
             void_arena_reset(s_state->arenas.frame);

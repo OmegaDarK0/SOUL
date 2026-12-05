@@ -16,6 +16,78 @@ namespace {
 // SHARED UTILITIES
 // ============================================================================
 
+static void update_dev_controls(registry& world) {
+#if SOUL_DEVTOOLS
+    if (vessel::is_text_input_active()) return;
+
+    if (vessel::is_key_pressed(key_code::t)) {
+        for (const entity e : world.get_view<viewport, transform>()) {
+            auto&[ppu, is_tracking] = world.get_component<viewport>(e);
+            auto& tr = world.get_component<transform>(e);
+            is_tracking = !is_tracking;
+            if (is_tracking) {
+                SOUL_LOG_DEBUG("Camera Tracking : ENABLED");
+            } else {
+                tr.position.x = 0.0f;
+                tr.position.y = 0.0f;
+                SOUL_LOG_DEBUG("Camera Tracking : DISABLED");
+            }
+        }
+    }
+    if (vessel::is_key_pressed(key_code::tab)) {
+        const bool next = !vessel::is_debug_overlay_enabled();
+        vessel::set_debug_overlay(next);
+        SOUL_LOG_DEBUG("Debug Overlay : %s", next ? "ENABLED" : "DISABLED");
+    }
+    if (vessel::is_key_pressed(key_code::r)) {
+        vessel::set_rewinding(true);
+        SOUL_LOG_DEBUG("Time Rewind : STARTED");
+    }
+    if (vessel::is_key_released(key_code::r)) {
+        vessel::set_rewinding(false);
+        SOUL_LOG_DEBUG("Time Rewind : STOPPED (tick %" PRIu64 ")", vessel::get_current_tick());
+    }
+    if (vessel::is_key_pressed(key_code::f1)) {
+        vessel::save_state(0);
+    }
+    if (vessel::is_key_pressed(key_code::f2)) {
+        vessel::load_state(0);
+    }
+    if (vessel::is_key_pressed(key_code::f11)) {
+        vessel::save_state_file("quicksave.soul");
+    }
+    if (vessel::is_key_pressed(key_code::f12)) {
+        vessel::load_state_file("quicksave.soul");
+    }
+    if (vessel::is_key_pressed(key_code::num_0)) {
+        vessel::set_time_scale(vessel::get_time_scale() > 0.0f ? 0.0f : 1.0f);
+        SOUL_LOG_DEBUG("Time Scale : %.2fx", vessel::get_time_scale());
+    }
+    if (vessel::is_key_pressed(key_code::num_1)) {
+        const float cur = vessel::get_time_scale();
+        vessel::set_time_scale(cur > 0.25f ? cur * 0.5f : 0.25f);
+        SOUL_LOG_DEBUG("Time Scale : %.2fx", vessel::get_time_scale());
+    }
+    if (vessel::is_key_pressed(key_code::num_2)) {
+        const float cur = vessel::get_time_scale();
+        vessel::set_time_scale(cur == 0.0f ? 1.0f : (cur < 4.0f ? cur * 2.0f : 4.0f));
+        SOUL_LOG_DEBUG("Time Scale : %.2fx", vessel::get_time_scale());
+    }
+    if (vessel::is_key_pressed(key_code::num_3)) {
+        const float cur = vessel::get_rewind_speed();
+        vessel::set_rewind_speed(cur > 0.25f ? cur * 0.5f : 0.25f);
+        SOUL_LOG_DEBUG("Rewind Speed : %.2fx", vessel::get_rewind_speed());
+    }
+    if (vessel::is_key_pressed(key_code::num_4)) {
+        const float cur = vessel::get_rewind_speed();
+        vessel::set_rewind_speed(cur < 4.0f ? cur * 2.0f : 4.0f);
+        SOUL_LOG_DEBUG("Rewind Speed : %.2fx", vessel::get_rewind_speed());
+    }
+#else
+    (void)world;
+#endif
+}
+
 static void setup_world_backgrounds(registry& world) {
     const entity screen_bg = world.create_entity();
     world.add_component(screen_bg, transform{ .position = {.x = 0.0f, .y = 0.0f, .z = -10.0f} });
@@ -511,6 +583,7 @@ int main(const int argc, char* argv[]) {
         update_fps_hud(w);
         update_sandbox_plasma(w);
         update_sandbox_input_demo(w);
+        update_dev_controls(w);
     });
 
     registry& world = vessel::get_world();

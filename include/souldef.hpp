@@ -3,6 +3,19 @@
 
 #include <cinttypes>
 
+// Dissociates developer tools (overlay, memory gauges, debug controls) from NDEBUG.
+// Build profiles:
+//   Debug   : default (SOUL_DEVTOOLS=1)
+//   Profile : -O3 -DNDEBUG -DSOUL_DEVTOOLS=1
+//   Release : -O3 -DNDEBUG (SOUL_DEVTOOLS=0, compiled out completely)
+#ifndef SOUL_DEVTOOLS
+    #ifdef NDEBUG
+        #define SOUL_DEVTOOLS 0
+    #else
+        #define SOUL_DEVTOOLS 1
+    #endif
+#endif
+
 namespace soul {
 
     using int8 = std::int8_t;

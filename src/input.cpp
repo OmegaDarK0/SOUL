@@ -22,10 +22,6 @@ namespace soul {
         bool s_has_prev_mouse = false;
         vec2f s_prev_mouse = {.x = 0.0f, .y = 0.0f};
 
-#ifndef NDEBUG
-        bool s_debug_enabled = false;
-#endif
-
         float clamp_deadzone(const float dz) {
             if (dz < 0.0f) return 0.0f;
             if (dz > 0.9f) return 0.9f;
@@ -246,88 +242,4 @@ namespace soul {
             }
         }
     }
-
-    void input::process_global_controls(registry& world) {
-#ifndef NDEBUG
-        if (void_input_is_text_active()) return;
-        if (void_input_is_key_just_pressed(VOID_KEY_T)) {
-            for (const entity e : world.get_view<viewport, transform>()) {
-                auto&[ppu, is_tracking] = world.get_component<viewport>(e);
-                auto& tr = world.get_component<transform>(e);
-                is_tracking = !is_tracking;
-                if (is_tracking) {
-                    SOUL_LOG_DEBUG("Camera Tracking : ENABLED");
-                } else {
-                    tr.position.x = 0.0f;
-                    tr.position.y = 0.0f;
-                    SOUL_LOG_DEBUG("Camera Tracking : DISABLED");
-                }
-            }
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_TAB)) {
-            s_debug_enabled = !s_debug_enabled;
-            SOUL_LOG_DEBUG("Debug Draw : %s", s_debug_enabled ? "ENABLED" : "DISABLED");
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_R)) {
-            vessel::set_rewinding(true);
-            SOUL_LOG_DEBUG("Time Rewind : STARTED");
-        }
-        if (void_input_is_key_just_released(VOID_KEY_R)) {
-            vessel::set_rewinding(false);
-            SOUL_LOG_DEBUG("Time Rewind : STOPPED (tick %" PRIu64 ")", vessel::get_current_tick());
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_F1)) {
-            vessel::save_state(0);
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_F2)) {
-            vessel::load_state(0);
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_F11)) {
-            vessel::save_state_file("quicksave.soul");
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_F12)) {
-            vessel::load_state_file("quicksave.soul");
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_0)) {
-            vessel::set_time_scale(vessel::get_time_scale() > 0.0f ? 0.0f : 1.0f);
-            SOUL_LOG_DEBUG("Time Scale : %.2fx", vessel::get_time_scale());
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_1)) {
-            const float cur = vessel::get_time_scale();
-            vessel::set_time_scale(cur > 0.25f ? cur * 0.5f : 0.25f);
-            SOUL_LOG_DEBUG("Time Scale : %.2fx", vessel::get_time_scale());
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_2)) {
-            const float cur = vessel::get_time_scale();
-            vessel::set_time_scale(cur == 0.0f ? 1.0f : cur < 4.0f ? cur * 2.0f : 4.0f);
-            SOUL_LOG_DEBUG("Time Scale : %.2fx", vessel::get_time_scale());
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_3)) {
-            const float cur = vessel::get_rewind_speed();
-            vessel::set_rewind_speed(cur > 0.25f ? cur * 0.5f : 0.25f);
-            SOUL_LOG_DEBUG("Rewind Speed : %.2fx", vessel::get_rewind_speed());
-        }
-        if (void_input_is_key_just_pressed(VOID_KEY_4)) {
-            const float cur = vessel::get_rewind_speed();
-            vessel::set_rewind_speed(cur < 4.0f ? cur * 2.0f : 4.0f);
-            SOUL_LOG_DEBUG("Rewind Speed : %.2fx", vessel::get_rewind_speed());
-        }
-#else
-        (void)world;
-#endif
-    }
-
-    void input::update(registry& world) {
-        process_player_movement(world);
-        process_global_controls(world);
-    }
-
-    bool input::is_debug_enabled() {
-#ifndef NDEBUG
-        return s_debug_enabled;
-#else
-        return false;
-#endif
-    }
-
 }

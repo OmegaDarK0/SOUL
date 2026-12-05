@@ -474,6 +474,10 @@ namespace soul {
 
         void set_frame_update(const vessel_update_fn func) { m_frame_update = func; }
         void set_update(const vessel_update_fn func) { m_update = func; }
+
+        static void set_debug_overlay(bool enabled);
+        static bool is_debug_overlay_enabled();
+
         void run() const;
     };
 
