@@ -75,7 +75,24 @@ namespace soul {
     struct transform {
         vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
         vec3f rotation = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
-        vec3f scale    = {.x = 1.0f, .y = 1.0f, .z = 1.0f};
+        vec3f scale = {.x = 1.0f, .y = 1.0f, .z = 1.0f};
+    };
+
+    // Cold: local-space offset relative to relationship::parent.
+    // Systems continue reading world-space `transform`, updated by hierarchy::update.
+    struct local_transform {
+        vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
+        vec3f rotation = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
+        vec3f scale = {.x = 1.0f, .y = 1.0f, .z = 1.0f};
+    };
+
+    // Cold: intrusive scene-graph links (zero allocation, trivially snapshottable).
+    struct relationship {
+        entity parent = NULL_ENTITY;
+        entity first_child  = NULL_ENTITY;
+        entity next_sibling = NULL_ENTITY;
+        entity prev_sibling = NULL_ENTITY;
+        hierarchy_flags flags = hierarchy_flags::all;
     };
 
     // Linear motion integrated every tick by physics::update.

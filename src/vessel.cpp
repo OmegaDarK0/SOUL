@@ -12,6 +12,7 @@
 #include "scene.hpp"
 #include "collision.hpp"
 #include "camera.hpp"
+#include "hierarchy.hpp"
 #include "animation.hpp"
 #include "render.hpp"
 #include "job.hpp"
@@ -82,6 +83,8 @@ namespace soul {
             st.world.register_component<sound_listener>();
             st.world.register_component<sound_emitter>();
             st.world.register_component<software_cursor>();
+            st.world.register_component<local_transform>();
+            st.world.register_component<relationship>();
 
             st.world.set_context<mouse_state>({});
             st.world.set_context<gamepads_state>({});
@@ -222,6 +225,22 @@ namespace soul {
         }
         void_memory_exit();
         void_exit();
+    }
+
+    bool vessel::attach(const entity child, const entity parent,
+                    const hierarchy_flags flags, const bool keep_world_transform) {
+        SOUL_ASSERT(s_state != nullptr);
+        return hierarchy::attach(s_state->world, child, parent, flags, keep_world_transform);
+    }
+
+    void vessel::detach(const entity child) {
+        SOUL_ASSERT(s_state != nullptr);
+        hierarchy::detach(s_state->world, child);
+    }
+
+    entity vessel::get_parent(const entity child) {
+        SOUL_ASSERT(s_state != nullptr);
+        return hierarchy::get_parent(s_state->world, child);
     }
 
     uint64 vessel::get_random_seed() {
@@ -583,6 +602,7 @@ namespace soul {
     void vessel::run() const {
         SOUL_ASSERT(s_state != nullptr);
         s_state->timer.reset();
+        hierarchy::update(s_state->world);
         animation::update(s_state->world, 0.0f);
 
         while (void_window_is_running(s_state->window) && !void_window_should_close(s_state->window)) {
@@ -657,11 +677,14 @@ namespace soul {
                         m_update(s_state->world, fixed_dt);
                     }
                     physics::update(s_state->world, fixed_dt);
+                    hierarchy::update(s_state->world);
                     scene::update(s_state->world);
                     collision::update(s_state->world, s_state->events, s_state->arenas.frame);
                     s_state->events.dispatch(s_state->world);
+                    hierarchy::process_destroyed(s_state->world);
                     audio::stop_destroyed(s_state->world);
                     s_state->world.flush_destroyed();
+                    hierarchy::update(s_state->world);
                     animation::update(s_state->world, fixed_dt);
                 }
 
@@ -677,6 +700,7 @@ namespace soul {
                 m_frame_update(s_state->world, dt);
             }
 
+            hierarchy::update(s_state->world);
             camera::update(s_state->world);
             input::sync_world_cursor(s_state->world);
             if (!s_state->rewinding) {

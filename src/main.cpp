@@ -82,7 +82,6 @@ static void update_fps_hud(registry& world) {
 namespace {
     struct sandbox_vfx {
         asset plasma_tex = {};
-        entity player_light = NULL_ENTITY;
         float time = 0.0f;
     };
 }
@@ -307,7 +306,33 @@ static void game_sandbox_init(registry& world) {
         .pivot = {.x = 0.0f, .y = 0.0f}
     });
     world.add_component(light_overlay, render_state{ .blend = blend_mode::mod, .filter = filter_mode::linear });
-    world.set_context(sandbox_vfx{ .plasma_tex = plasma_tex, .player_light = light_ent }, true);
+    world.set_context(sandbox_vfx{ .plasma_tex = plasma_tex }, true);
+
+    vessel::attach(light_ent, player, hierarchy_flags::inherit_pos | hierarchy_flags::cascade_destroy);
+
+    const entity turret = world.create_entity();
+    world.add_component(turret, transform{ .position = {.x = 0.55f, .y = 0.0f, .z = 0.5f} });
+    world.add_component(turret, sprite{
+        .tint = {.r = 0.9f, .g = 0.9f, .b = 0.95f, .a = 1.0f},
+        .dimension = {.x = 0.6f, .y = 0.2f}
+    });
+    vessel::attach(turret, player);
+
+    const entity muzzle = world.create_entity();
+    world.add_component(muzzle, transform{ .position = {.x = 0.35f, .y = 0.0f, .z = 0.1f} });
+    world.add_component(muzzle, sprite{
+        .tint = {.r = 1.0f, .g = 0.25f, .b = 0.2f, .a = 1.0f},
+        .dimension = {.x = 0.16f, .y = 0.16f}
+    });
+    vessel::attach(muzzle, turret);
+
+    const entity hp_bar = world.create_entity();
+    world.add_component(hp_bar, transform{ .position = {.x = 0.0f, .y = -0.85f, .z = 5.0f} });
+    world.add_component(hp_bar, sprite{
+        .tint = {.r = 0.2f, .g = 0.95f, .b = 0.35f, .a = 1.0f},
+        .dimension = {.x = 1.1f, .y = 0.14f}
+    });
+    vessel::attach(hp_bar, player, hierarchy_flags::inherit_pos | hierarchy_flags::cascade_destroy);
 
     vessel::set_cursor_visible(false);
     const entity reticle = world.create_entity();
@@ -340,11 +365,15 @@ static void game_sandbox_update(registry& world, const float dt) {
         spr.tint.r = (std::sin(trans.position.x) + 1.0f) * 0.5f;
         spr.tint.b = (std::cos(trans.position.y) + 1.0f) * 0.5f;
     }
-    auto& vfx = world.get_context<sandbox_vfx>();
-    vfx.time += dt;
+    auto&[plasma_tex, time] = world.get_context<sandbox_vfx>();
+    time += dt;
 
+    const auto [x, y] = world.get_context<mouse_state>().world_pos;
     for (const entity p : world.get_view<controller::player, transform>()) {
-        world.get_component<transform>(vfx.player_light).position = world.get_component<transform>(p).position;
+        auto& tr = world.get_component<transform>(p);
+        const float dx = x - tr.position.x;
+        const float dy = y - tr.position.y;
+        tr.rotation.z = std::atan2(dy, dx) * 57.2957795f;
         break;
     }
 }

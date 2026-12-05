@@ -136,6 +136,31 @@ namespace soul {
         return (static_cast<uint8>(value) & static_cast<uint8>(flag)) != 0;
     }
 
+    enum class hierarchy_flags : uint8 {
+        none = 0,
+        inherit_pos = 1u << 0,
+        inherit_rot = 1u << 1,
+        inherit_scale = 1u << 2,
+        cascade_destroy = 1u << 3,
+        all = inherit_pos | inherit_rot | inherit_scale | cascade_destroy
+    };
+
+    constexpr hierarchy_flags operator|(const hierarchy_flags a, const hierarchy_flags b) {
+        return static_cast<hierarchy_flags>(static_cast<uint8>(a) | static_cast<uint8>(b));
+    }
+
+    constexpr hierarchy_flags operator&(const hierarchy_flags a, const hierarchy_flags b) {
+        return static_cast<hierarchy_flags>(static_cast<uint8>(a) & static_cast<uint8>(b));
+    }
+
+    constexpr hierarchy_flags operator~(const hierarchy_flags a) {
+        return static_cast<hierarchy_flags>(~static_cast<uint8>(a));
+    }
+
+    [[nodiscard]] constexpr bool has_flag(const hierarchy_flags value, const hierarchy_flags flag) {
+        return (static_cast<uint8>(value) & static_cast<uint8>(flag)) != 0;
+    }
+
     enum class log_level : uint8 {
         debug = 0,
         ok,

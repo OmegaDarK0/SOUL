@@ -389,6 +389,12 @@ namespace soul {
         vessel(const vessel&) = delete;
         vessel& operator=(const vessel&) = delete;
 
+        static bool attach(entity child, entity parent,
+                           hierarchy_flags flags = hierarchy_flags::all,
+                           bool keep_world_transform = false);
+        static void detach(entity child);
+        static entity get_parent(entity child);
+
         static uint64 get_random_seed();
 
         static registry& get_world();
