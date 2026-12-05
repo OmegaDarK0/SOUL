@@ -363,12 +363,17 @@ namespace soul {
         uint32 max_events = 512;
         uint32 max_audio_queue = 64;
 
+        float time_scale = 1.0f;
+        float rewind_speed = 1.0f;
+
         uint64 rewind_buffer_size = 0;
         uint32 rewind_snapshot_interval = 1;
         uint32 max_timeline_records = 512;
 
         uint32 save_state_slots = 0;
         uint64 save_state_slot_size = 128 * KiB;
+
+        float gamepad_deadzone = 0.15f;
     };
 
     using vessel_update_fn = void (*)(registry& world, float dt);
@@ -403,6 +408,10 @@ namespace soul {
         static void set_time_scale(float scale);
         static void set_target_fps(uint32 fps);
 
+        static float get_time_scale();
+        static void set_rewind_speed(float speed);
+        static float get_rewind_speed();
+
         static event_bus& get_events();
 
         static arena* get_world_arena();
@@ -434,6 +443,20 @@ namespace soul {
         static uint32 get_rewind_count();
         static uint64 get_current_tick();
         static void clear_rewind_history();
+
+        static bool is_key_down(key_code key);
+        static bool is_key_pressed(key_code key);
+        static bool is_key_released(key_code key);
+
+        static void set_cursor_visible(bool visible);
+        static bool is_cursor_visible();
+
+        static void set_gamepad_deadzone(float deadzone);
+        static bool rumble_gamepad(int32 gamepad_index, float low_freq, float high_freq, uint32 duration_ms);
+
+        static void start_text_input();
+        static void stop_text_input();
+        static bool is_text_input_active();
 
         static bool save_state(uint32 slot = 0);
         static bool load_state(uint32 slot = 0);

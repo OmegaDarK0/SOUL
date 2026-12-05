@@ -157,6 +157,53 @@ namespace soul {
         uint64 tick = 0;
     };
 
+    inline constexpr uint32 MAX_GAMEPADS = 4;
+
+    enum class key_code : uint8 {
+        a = 0, b, c, d, e, f, g, h, i, j, k, l, m,
+        n, o, p, q, r, s, t, u, v, w, x, y, z,
+        num_0, num_1, num_2, num_3, num_4, num_5, num_6, num_7, num_8, num_9,
+        up, down, left, right,
+        space, enter, escape, tab, backspace,
+        lshift, rshift, lctrl, rctrl, lalt, ralt,
+        f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
+    };
+
+    enum class mouse_button : uint8 {
+        left = 1,
+        middle = 2,
+        right = 3,
+        x1 = 4,
+        x2 = 5
+    };
+
+    enum class gamepad_axis : uint8 {
+        left_x = 0,
+        left_y,
+        right_x,
+        right_y,
+        trigger_left,
+        trigger_right
+    };
+
+    enum class gamepad_button : uint8 {
+        south = 0, // Xbox A / PS Cross / Steam Deck A
+        east,      // Xbox B / PS Circle / Steam Deck B
+        west,      // Xbox X / PS Square / Steam Deck X
+        north,     // Xbox Y / PS Triangle / Steam Deck Y
+        back,
+        guide,
+        start,
+        left_stick,
+        right_stick,
+        left_shoulder,
+        right_shoulder,
+        dpad_up,
+        dpad_down,
+        dpad_left,
+        dpad_right
+    };
+
 }
 
 #endif //SOUL_DEF_HPP

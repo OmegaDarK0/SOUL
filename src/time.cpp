@@ -45,13 +45,16 @@ namespace soul {
     }
 
     void frame_timer::reset() {
+        const float saved_scale = m_metrics.time_scale;
         m_frame_clock.reset();
         m_fps_accum = 0.0;
         m_fps_frames = 0;
         m_prev_dt = 0.0f;
+        m_unscaled_dt = 0.0f;
         m_has_prev = false;
         m_accumulator = 0.0f;
         m_metrics = time_metrics{};
+        m_metrics.time_scale = saved_scale;
     }
 
     float frame_timer::tick() {
@@ -91,6 +94,8 @@ namespace soul {
         m_prev_dt = processed;
         m_has_prev = true;
 
+        m_unscaled_dt = processed;
+
         m_metrics.dt = processed * m_metrics.time_scale;
         m_metrics.elapsed += static_cast<double>(m_metrics.dt);
 
@@ -122,7 +127,9 @@ namespace soul {
     }
 
     void frame_timer::set_time_scale(const float scale) {
-        m_metrics.time_scale = scale < 0.0f ? 0.0f : scale;
+        if (scale < 0.0f) m_metrics.time_scale = 0.0f;
+        else if (scale > 8.0f) m_metrics.time_scale = 8.0f;
+        else m_metrics.time_scale = scale;
     }
 
     void frame_timer::set_max_dt(const float max_dt) {

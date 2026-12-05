@@ -20,6 +20,8 @@ namespace soul {
         float m_fixed_dt = 1.0f / 60.0f;
         float m_accumulator = 0.0f;
 
+        float m_unscaled_dt = 0.0f;
+
         time_metrics m_metrics{};
 
     public:
@@ -42,6 +44,7 @@ namespace soul {
         [[nodiscard]] float dt() const { return m_metrics.dt; }
         [[nodiscard]] float raw_dt() const { return m_metrics.raw_dt; }
         [[nodiscard]] float fixed_dt() const { return m_fixed_dt; }
+        [[nodiscard]] float unscaled_dt() const { return m_unscaled_dt; }
     };
 
 }

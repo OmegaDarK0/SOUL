@@ -52,6 +52,8 @@ namespace soul {
             timeline_log timeline;
             uint64 sim_tick = 0;
             bool rewinding = false;
+            float rewind_speed = 1.0f;
+            float rewind_accum = 0.0f;
         };
 
         void spawn_default_camera(state& st) {
@@ -79,6 +81,11 @@ namespace soul {
             st.world.register_component<hidden>();
             st.world.register_component<sound_listener>();
             st.world.register_component<sound_emitter>();
+            st.world.register_component<software_cursor>();
+
+            st.world.set_context<mouse_state>({});
+            st.world.set_context<gamepads_state>({});
+            st.world.set_context<text_input_state>({});
 
             st.world.set_context<cfg::window>({
                 .logic_width  = st.cfg.logic_width,
@@ -169,6 +176,7 @@ namespace soul {
         collision::init(s_state->cfg.max_entities, engine_arena);
         render::init(s_state->cfg.max_render_commands, engine_arena);
         job::init(s_state->cfg.max_jobs, engine_arena);
+        input::init(s_state->cfg.gamepad_deadzone);
 
         s_state->window = void_window_create(
             s_state->cfg.title,
@@ -187,6 +195,8 @@ namespace soul {
         );
 
         s_state->timer.init(s_state->cfg.target_fps, s_state->cfg.dt_smoothing, s_state->cfg.max_dt, s_state->cfg.fixed_dt);
+        s_state->timer.set_time_scale(s_state->cfg.time_scale);
+        s_state->rewind_speed = s_state->cfg.rewind_speed > 0.0f ? s_state->cfg.rewind_speed : 1.0f;
         s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(world_arena));
         setup_default_world(*s_state);
 
@@ -202,6 +212,8 @@ namespace soul {
             s_state->assets.exit();
             SOUL_LOG_INFO("SOUL exited.");
             void_log_flush();
+            void_input_stop_text();
+            void_window_set_cursor_visible(true);
             if (s_state->window != nullptr) {
                 void_window_destroy(s_state->window);
                 s_state->window = nullptr;
@@ -360,6 +372,7 @@ namespace soul {
         s_state->timeline.clear();
         s_state->sim_tick = 0;
         s_state->rewinding = false;
+        s_state->rewind_accum = 0.0f;
         s_state->timer.reset_accumulator();
         s_state->world.clear_entities();
         void_arena_reset(s_state->arenas.stage);
@@ -382,6 +395,7 @@ namespace soul {
         s_state->timeline.clear();
         s_state->sim_tick = 0;
         s_state->rewinding = false;
+        s_state->rewind_accum = 0.0f;
         s_state->timer.reset_accumulator();
         void_arena_reset(s_state->arenas.world);
         s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(s_state->arenas.world));
@@ -413,9 +427,31 @@ namespace soul {
         return s_state->timeline;
     }
 
+    float vessel::get_time_scale() {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->timer.metrics().time_scale;
+    }
+
+    void vessel::set_rewind_speed(const float speed) {
+        SOUL_ASSERT(s_state != nullptr);
+        if (speed < 0.1f) s_state->rewind_speed = 0.1f;
+        else if (speed > 8.0f) s_state->rewind_speed = 8.0f;
+        else s_state->rewind_speed = speed;
+    }
+
+    float vessel::get_rewind_speed() {
+        SOUL_ASSERT(s_state != nullptr);
+        return s_state->rewind_speed;
+    }
+
     void vessel::set_rewinding(const bool active) {
         SOUL_ASSERT(s_state != nullptr);
-        s_state->rewinding = active && rewind::is_enabled();
+        const bool next = active && rewind::is_enabled();
+        if (next != s_state->rewinding) {
+            s_state->rewinding = next;
+            s_state->rewind_accum = 0.0f;
+            s_state->timer.reset_accumulator();
+        }
     }
 
     bool vessel::is_rewinding() {
@@ -437,72 +473,112 @@ namespace soul {
     }
 
     namespace {
-    void finish_state_load(state& st, const uint64 restored_tick) {
-        rewind::clear();
-        st.rewinding = false;
-        st.sim_tick = restored_tick;
-        st.timer.set_tick(restored_tick);
-        st.timer.reset_accumulator();
-        st.world.set_context<time_metrics>(st.timer.metrics());
-        audio::reset_emitter_channels(st.world);
+        void finish_state_load(state& st, const uint64 restored_tick) {
+            rewind::clear();
+            st.rewinding = false;
+            st.sim_tick = restored_tick;
+            st.timer.set_tick(restored_tick);
+            st.timer.reset_accumulator();
+            st.world.set_context<time_metrics>(st.timer.metrics());
+            audio::reset_emitter_channels(st.world);
+        }
     }
-}
 
-bool vessel::save_state(const uint32 slot) {
-    SOUL_ASSERT(s_state != nullptr);
-    return rewind::save_state_slot(slot, s_state->world, s_state->timeline, s_state->sim_tick);
-}
-
-bool vessel::load_state(const uint32 slot) {
-    SOUL_ASSERT(s_state != nullptr);
-    if (!rewind::has_save_slot(slot)) {
-        SOUL_LOG_WARN("[STATE] RAM slot %" PRIu32 " is empty.", slot);
-        return false;
+    bool vessel::is_key_down(const key_code key) {
+        return void_input_is_key_pressed(static_cast<VoidKeyCode>(key));
     }
-    audio::clear_pending();
-    audio::stop_all_emitters(s_state->world);
-    s_state->events.clear();
 
-    uint64 restored_tick = 0;
-    if (!rewind::load_state_slot(slot, s_state->world, s_state->timeline, restored_tick)) {
-        return false;
+    bool vessel::is_key_pressed(const key_code key) {
+        return void_input_is_key_just_pressed(static_cast<VoidKeyCode>(key));
     }
-    finish_state_load(*s_state, restored_tick);
-    return true;
-}
 
-bool vessel::has_state(const uint32 slot) {
-    return rewind::has_save_slot(slot);
-}
-
-void vessel::clear_states() {
-    rewind::clear_save_slots();
-}
-
-bool vessel::save_state_file(const char* filepath) {
-    SOUL_ASSERT(s_state != nullptr);
-    return rewind::save_state_file(filepath, s_state->world, s_state->timeline,
-                                   s_state->sim_tick, s_state->arenas.frame);
-}
-
-bool vessel::load_state_file(const char* filepath) {
-    SOUL_ASSERT(s_state != nullptr);
-    if (filepath == nullptr || !void_file_exists(filepath)) {
-        SOUL_LOG_WARN("[STATE] Save state file not found: %s", filepath ? filepath : "(null)");
-        return false;
+    bool vessel::is_key_released(const key_code key) {
+        return void_input_is_key_just_released(static_cast<VoidKeyCode>(key));
     }
-    audio::clear_pending();
-    audio::stop_all_emitters(s_state->world);
-    s_state->events.clear();
 
-    uint64 restored_tick = 0;
-    if (!rewind::load_state_file(filepath, s_state->world, s_state->timeline,
-                                 restored_tick, s_state->arenas.frame)) {
-        return false;
+    void vessel::set_cursor_visible(const bool visible) {
+        void_window_set_cursor_visible(visible);
     }
-    finish_state_load(*s_state, restored_tick);
-    return true;
-}
+
+    bool vessel::is_cursor_visible() {
+        return void_window_is_cursor_visible();
+    }
+
+    void vessel::set_gamepad_deadzone(const float deadzone) {
+        input::set_deadzone(deadzone);
+    }
+
+    bool vessel::rumble_gamepad(const int32 gamepad_index, const float low_freq, const float high_freq, const uint32 duration_ms) {
+        return void_input_rumble_gamepad(gamepad_index, low_freq, high_freq, duration_ms);
+    }
+
+    void vessel::start_text_input() {
+        void_input_start_text();
+    }
+
+    void vessel::stop_text_input() {
+        void_input_stop_text();
+    }
+
+    bool vessel::is_text_input_active() {
+        return void_input_is_text_active();
+    }
+
+    bool vessel::save_state(const uint32 slot) {
+        SOUL_ASSERT(s_state != nullptr);
+        return rewind::save_state_slot(slot, s_state->world, s_state->timeline, s_state->sim_tick);
+    }
+
+    bool vessel::load_state(const uint32 slot) {
+        SOUL_ASSERT(s_state != nullptr);
+        if (!rewind::has_save_slot(slot)) {
+            SOUL_LOG_WARN("[STATE] RAM slot %" PRIu32 " is empty.", slot);
+            return false;
+        }
+        audio::clear_pending();
+        audio::stop_all_emitters(s_state->world);
+        s_state->events.clear();
+
+        uint64 restored_tick = 0;
+        if (!rewind::load_state_slot(slot, s_state->world, s_state->timeline, restored_tick)) {
+            return false;
+        }
+        finish_state_load(*s_state, restored_tick);
+        return true;
+    }
+
+    bool vessel::has_state(const uint32 slot) {
+        return rewind::has_save_slot(slot);
+    }
+
+    void vessel::clear_states() {
+        rewind::clear_save_slots();
+    }
+
+    bool vessel::save_state_file(const char* filepath) {
+        SOUL_ASSERT(s_state != nullptr);
+        return rewind::save_state_file(filepath, s_state->world, s_state->timeline,
+                                       s_state->sim_tick, s_state->arenas.frame);
+    }
+
+    bool vessel::load_state_file(const char* filepath) {
+        SOUL_ASSERT(s_state != nullptr);
+        if (filepath == nullptr || !void_file_exists(filepath)) {
+            SOUL_LOG_WARN("[STATE] Save state file not found: %s", filepath ? filepath : "(null)");
+            return false;
+        }
+        audio::clear_pending();
+        audio::stop_all_emitters(s_state->world);
+        s_state->events.clear();
+
+        uint64 restored_tick = 0;
+        if (!rewind::load_state_file(filepath, s_state->world, s_state->timeline,
+                                     restored_tick, s_state->arenas.frame)) {
+            return false;
+        }
+        finish_state_load(*s_state, restored_tick);
+        return true;
+    }
 
     void vessel::run() const {
         SOUL_ASSERT(s_state != nullptr);
@@ -512,59 +588,86 @@ bool vessel::load_state_file(const char* filepath) {
         while (void_window_is_running(s_state->window) && !void_window_should_close(s_state->window)) {
             const float dt = s_state->timer.tick();
             void_window_poll_events(s_state->window);
+            input::poll_devices(s_state->world, s_state->window);
 
-            if (void_window_should_close(s_state->window) || void_input_is_key_just_pressed(VOID_KEY_ESCAPE)) {
+            if (void_window_should_close(s_state->window)) {
                 void_window_close(s_state->window);
                 break;
+            }
+            if (void_input_is_key_just_pressed(VOID_KEY_ESCAPE)) {
+                if (void_input_is_text_active()) {
+                    void_input_stop_text();
+                } else {
+                    void_window_close(s_state->window);
+                    break;
+                }
             }
 
             input::process_global_controls(s_state->world);
 
-            constexpr uint32 MAX_FIXED_STEPS = 5;
-            uint32 steps = 0;
             const float fixed_dt = s_state->timer.fixed_dt();
 
-            while (s_state->timer.consume_fixed_step() && steps < MAX_FIXED_STEPS) {
-                steps++;
-
-                if (s_state->rewinding) {
-                    if (rewind::get_count() > 0) {
-                        audio::clear_pending();
-                        audio::stop_all_emitters(s_state->world);
-                        s_state->events.clear();
-                        if (uint64 restored_tick = 0; rewind::pop_snapshot(s_state->world, restored_tick)) {
-                            s_state->sim_tick = restored_tick;
-                            s_state->timeline.truncate_after(restored_tick);
-                            audio::reset_emitter_channels(s_state->world);
-                        }
-                    }
-                    continue;
-                }
-
-                if (rewind::is_enabled() &&
-                    s_state->sim_tick % s_state->cfg.rewind_snapshot_interval == 0) {
-                    rewind::push_snapshot(s_state->world, s_state->sim_tick);
-                }
-
-                s_state->sim_tick++;
-                s_state->timer.set_tick(s_state->sim_tick);
-                s_state->world.set_context<time_metrics>(s_state->timer.metrics());
-
-                input::process_player_movement(s_state->world);
-                if (m_update != nullptr) {
-                    m_update(s_state->world, fixed_dt);
-                }
-                physics::update(s_state->world, fixed_dt);
-                scene::update(s_state->world);
-                collision::update(s_state->world, s_state->events, s_state->arenas.frame);
-                s_state->events.dispatch(s_state->world);
-                audio::stop_destroyed(s_state->world);
-                s_state->world.flush_destroyed();
-                animation::update(s_state->world, fixed_dt);
-            }
-
-            if (steps == MAX_FIXED_STEPS) {
+            if (s_state->rewinding) {
                 s_state->timer.reset_accumulator();
+                s_state->rewind_accum += s_state->timer.unscaled_dt() * s_state->rewind_speed;
+
+                const float rewind_step_dt = fixed_dt * static_cast<float>(s_state->cfg.rewind_snapshot_interval);
+                constexpr uint32 MAX_REWIND_STEPS = 16;
+                uint32 rewind_steps = 0;
+
+                while (s_state->rewind_accum >= rewind_step_dt &&
+                       rewind_steps < MAX_REWIND_STEPS &&
+                       rewind::get_count() > 0) {
+                    s_state->rewind_accum -= rewind_step_dt;
+                    rewind_steps++;
+
+                    audio::clear_pending();
+                    audio::stop_all_emitters(s_state->world);
+                    s_state->events.clear();
+                    if (uint64 restored_tick = 0; rewind::pop_snapshot(s_state->world, restored_tick)) {
+                        s_state->sim_tick = restored_tick;
+                        s_state->timeline.truncate_after(restored_tick);
+                        audio::reset_emitter_channels(s_state->world);
+                    }
+                }
+
+                if (rewind::get_count() == 0 || rewind_steps == MAX_REWIND_STEPS) {
+                    s_state->rewind_accum = 0.0f;
+                }
+            } else {
+                const float scale = s_state->timer.metrics().time_scale;
+                auto max_steps = static_cast<uint32>(5.0f * (scale > 1.0f ? scale : 1.0f));
+                if (max_steps > 32) max_steps = 32;
+
+                uint32 steps = 0;
+                while (s_state->timer.consume_fixed_step() && steps < max_steps) {
+                    steps++;
+
+                    if (rewind::is_enabled() &&
+                        s_state->sim_tick % s_state->cfg.rewind_snapshot_interval == 0) {
+                        rewind::push_snapshot(s_state->world, s_state->sim_tick);
+                    }
+
+                    s_state->sim_tick++;
+                    s_state->timer.set_tick(s_state->sim_tick);
+                    s_state->world.set_context<time_metrics>(s_state->timer.metrics());
+
+                    input::process_player_movement(s_state->world);
+                    if (m_update != nullptr) {
+                        m_update(s_state->world, fixed_dt);
+                    }
+                    physics::update(s_state->world, fixed_dt);
+                    scene::update(s_state->world);
+                    collision::update(s_state->world, s_state->events, s_state->arenas.frame);
+                    s_state->events.dispatch(s_state->world);
+                    audio::stop_destroyed(s_state->world);
+                    s_state->world.flush_destroyed();
+                    animation::update(s_state->world, fixed_dt);
+                }
+
+                if (steps == max_steps) {
+                    s_state->timer.reset_accumulator();
+                }
             }
 
             s_state->timer.set_tick(s_state->sim_tick);
@@ -575,6 +678,7 @@ bool vessel::load_state_file(const char* filepath) {
             }
 
             camera::update(s_state->world);
+            input::sync_world_cursor(s_state->world);
             if (!s_state->rewinding) {
                 audio::update(s_state->world, s_state->assets, dt);
             }

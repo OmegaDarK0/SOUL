@@ -128,6 +128,9 @@ namespace soul {
     // Tag: skips entity during world, UI, and debug rendering passes.
     struct hidden {};
 
+    // Tag: snaps transform.position to mouse screen_pos (with screen_space) or world_pos (without).
+    struct software_cursor {};
+
     // Cold: source sub-rectangle in texture pixels (x, y, z = width, w = height).
     // When z <= 0 or w <= 0, the entire texture is sampled.
     struct sprite_region {
@@ -259,6 +262,104 @@ namespace soul {
         sound_params params = {};
         vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
     };
+
+    // ========================================================================
+    // INPUT DEVICE CONTEXTS (Updated every frame, non-snapshottable PODs)
+    // ========================================================================
+
+    struct mouse_state {
+        vec2f screen_pos = {.x = 0.0f, .y = 0.0f};  // Logical pixels [0..logic_width, 0..logic_height]
+        vec2f world_pos   {.x = 0.0f, .y = 0.0f};   // World units via active camera viewport
+        vec2f delta = {.x = 0.0f, .y = 0.0f};       // Screen-space movement since previous frame
+        vec2f wheel = {.x = 0.0f, .y = 0.0f};       // Scroll delta this frame
+        uint8 buttons_down     = 0;
+        uint8 buttons_pressed  = 0;
+        uint8 buttons_released = 0;
+    };
+
+    struct gamepad_state {
+        vec2f left_stick = {.x = 0.0f, .y = 0.0f};  // Radial deadzone normalized [-1..1]
+        vec2f right_stick = {.x = 0.0f, .y = 0.0f}; // Radial deadzone normalized [-1..1]
+        float left_trigger = 0.0f;                  // Normalized [0..1]
+        float right_trigger = 0.0f;                 // Normalized [0..1]
+        uint16 buttons_down = 0;
+        uint16 buttons_pressed = 0;
+        uint16 buttons_released = 0;
+        bool connected = false;
+    };
+
+    struct gamepads_state {
+        gamepad_state slots[MAX_GAMEPADS] = {};
+        int32 active_index = -1; // Most recently active connected gamepad (-1 if none)
+    };
+
+    struct text_input_state {
+        static constexpr uint32 MAX_FRAME_BYTES = 64;
+
+        char buffer[MAX_FRAME_BYTES] = {}; // UTF-8 bytes received this frame (null-terminated)
+        uint8 length = 0;
+        bool active = false;
+        bool backspace = false;
+        bool submit = false;
+    };
+
+    // Free POD query helpers (no member functions on components/contexts)
+    [[nodiscard]] constexpr bool is_down(const mouse_state& m, const mouse_button btn) {
+        const auto bit = static_cast<uint8>(btn);
+        return bit > 0 && (m.buttons_down & (1u << (bit - 1u))) != 0;
+    }
+
+    [[nodiscard]] constexpr bool is_pressed(const mouse_state& m, const mouse_button btn) {
+        const auto bit = static_cast<uint8>(btn);
+        return bit > 0 && (m.buttons_pressed & (1u << (bit - 1u))) != 0;
+    }
+
+    [[nodiscard]] constexpr bool is_released(const mouse_state& m, const mouse_button btn) {
+        const auto bit = static_cast<uint8>(btn);
+        return bit > 0 && (m.buttons_released & (1u << (bit - 1u))) != 0;
+    }
+
+    [[nodiscard]] constexpr bool is_down(const gamepad_state& g, const gamepad_button btn) {
+        return g.connected && (g.buttons_down & (1u << static_cast<uint16>(btn))) != 0;
+    }
+
+    [[nodiscard]] constexpr bool is_pressed(const gamepad_state& g, const gamepad_button btn) {
+        return g.connected && (g.buttons_pressed & (1u << static_cast<uint16>(btn))) != 0;
+    }
+
+    [[nodiscard]] constexpr bool is_released(const gamepad_state& g, const gamepad_button btn) {
+        return g.connected && (g.buttons_released & (1u << static_cast<uint16>(btn))) != 0;
+    }
+
+    // Applies UTF-8 frame text input and multi-byte-safe backspace to a text component.
+    inline bool apply_text_input(text& dst, const text_input_state& ti) {
+        bool changed = false;
+        auto len = static_cast<uint32>(std::strlen(dst.content));
+
+        if (ti.backspace && len > 0) {
+            do {
+                len--;
+            } while (len > 0 && (static_cast<uint8>(dst.content[len]) & 0xC0u) == 0x80u);
+            dst.content[len] = '\0';
+            changed = true;
+        }
+
+        if (ti.length > 0) {
+            const uint32 avail = text::MAX_LENGTH - 1 - len;
+            uint32 to_copy = ti.length < avail ? ti.length : avail;
+            if (to_copy < ti.length) {
+                while (to_copy > 0 && (static_cast<uint8>(ti.buffer[to_copy]) & 0xC0u) == 0x80u) {
+                    to_copy--;
+                }
+            }
+            if (to_copy > 0) {
+                std::memcpy(dst.content + len, ti.buffer, to_copy);
+                dst.content[len + to_copy] = '\0';
+                changed = true;
+            }
+        }
+        return changed;
+    }
 
 }
 

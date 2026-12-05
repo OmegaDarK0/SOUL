@@ -8,6 +8,8 @@ namespace {
         entity source = NULL_ENTITY;
         bool was_trigger = false;
     };
+    struct hud_fps {};
+    struct hud_prompt {};
 }
 
 // ============================================================================
@@ -39,10 +41,6 @@ static void spawn_wall(registry& world, const float x, const float y, const floa
         .dimension = {.x = w, .y = h}
     });
     world.add_component(wall, body{ .imass = 0.0f, .bounciness = 1.0f });
-}
-
-namespace {
-    struct hud_fps {};
 }
 
 static void setup_fps_hud(registry& world) {
@@ -145,6 +143,39 @@ static void update_sandbox_plasma(registry& world) {
         }
     }
     vessel::update_texture(vfx.plasma_tex, pixels);
+}
+
+static void update_sandbox_input_demo(registry& world) {
+    const auto& mouse = world.get_context<mouse_state>();
+    const auto& ti = world.get_context<text_input_state>();
+
+    if (is_pressed(mouse, mouse_button::left) && world.has_context<sandbox_audio>()) {
+        const auto& sfx = world.get_context<sandbox_audio>();
+        vessel::get_events().publish(sound_event{
+            .params = { .sound = sfx.sfx_flames, .volume = 0.8f, .spatial = true },
+            .position = {.x = mouse.world_pos.x, .y = mouse.world_pos.y, .z = 0.0f}
+        });
+        if (const auto&[slots, active_index] = world.get_context<gamepads_state>(); active_index >= 0) {
+            vessel::rumble_gamepad(active_index, 0.25f, 0.6f, 120);
+        }
+    }
+
+    for (const entity e : world.get_view<hud_prompt, text>()) {
+        auto& txt = world.get_component<text>(e);
+        if (!ti.active) {
+            if (vessel::is_key_pressed(key_code::enter)) {
+                set_text(txt, "> ");
+                vessel::start_text_input();
+            }
+        } else {
+            if (ti.submit) {
+                SOUL_LOG_INFO("[TEXT INPUT] Submitted: %s", txt.content);
+                vessel::stop_text_input();
+            } else {
+                apply_text_input(txt, ti);
+            }
+        }
+    }
 }
 
 static void game_sandbox_init(registry& world) {
@@ -277,6 +308,28 @@ static void game_sandbox_init(registry& world) {
     });
     world.add_component(light_overlay, render_state{ .blend = blend_mode::mod, .filter = filter_mode::linear });
     world.set_context(sandbox_vfx{ .plasma_tex = plasma_tex, .player_light = light_ent }, true);
+
+    vessel::set_cursor_visible(false);
+    const entity reticle = world.create_entity();
+    world.add_component(reticle, software_cursor{});
+    world.add_component(reticle, transform{ .position = {.x = 0.0f, .y = 0.0f, .z = 40.0f} });
+    world.add_component(reticle, sprite{
+        .tint = {.r = 1.0f, .g = 0.9f, .b = 0.2f, .a = 0.9f},
+        .dimension = {.x = 0.25f, .y = 0.25f}
+    });
+
+    const entity prompt = world.create_entity();
+    world.add_component(prompt, hud_prompt{});
+    world.add_component(prompt, screen_space{});
+    world.add_component(prompt, transform{ .position = {.x = 12.0f, .y = 564.0f, .z = 100.0f} });
+    text prompt_txt{
+        .font = { .texture = vessel::load_texture("assets/bitmap.png") },
+        .tint = {.r = 0.9f, .g = 0.9f, .b = 0.9f, .a = 1.0f},
+        .scale = 2.0f,
+        .letter_spacing = 0.5f
+    };
+    set_text(prompt_txt, "[ENTER] Type text...");
+    world.add_component(prompt, prompt_txt);
 }
 
 static void game_sandbox_update(registry& world, const float dt) {
@@ -428,11 +481,13 @@ int main(const int argc, char* argv[]) {
     vessel.set_frame_update([](registry& w, const float) {
         update_fps_hud(w);
         update_sandbox_plasma(w);
+        update_sandbox_input_demo(w);
     });
 
     registry& world = vessel::get_world();
     world.register_component<controller::player>();
     world.register_component<hud_fps>();
+    world.register_component<hud_prompt>();
 
     setup_world_backgrounds(world);
     setup_fps_hud(world);
