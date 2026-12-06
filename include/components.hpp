@@ -34,9 +34,9 @@
 //    read together or belong to singleton entities. Keep engine components
 //    lean so game modules retain most of the 64-bit signature space.
 //
-// 6. ENGINE-GENERIC PRIMITIVES ONLY:
-//    Never hardcode gameplay-specific concepts inside SOUL. Compose them from
-//    generic primitives or define them in game code.
+// 6. ENGINE-GENERIC & CONCISE NAMING:
+//    Keep engine component names single-word, domain-generic, and grouped by
+//    namespace where appropriate (cfg::, controller::, event::, hid::).
 // ============================================================================
 
 namespace soul {
@@ -47,12 +47,12 @@ namespace soul {
 
     namespace cfg {
         struct window {
-            uint32 logic_width  = 0;
+            uint32 logic_width = 0;
             uint32 logic_height = 0;
         };
 
         struct physics {
-            float world_width  = 0.0f;
+            float world_width = 0.0f;
             float world_height = 0.0f;
         };
     }
@@ -68,19 +68,19 @@ namespace soul {
     // Attached to a camera entity alongside transform (typically 1 per world).
     struct viewport {
         float ppu = 1.0f;
-        bool  is_tracking = false;
+        bool is_tracking = false;
     };
 
-    // Hot spatial state: always accessed together by physics, collision, and render.
+    // Hot world-space spatial state (always read together by physics, collision, render).
     struct transform {
         vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
         vec3f rotation = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
         vec3f scale = {.x = 1.0f, .y = 1.0f, .z = 1.0f};
     };
 
-    // Cold: local-space offset relative to relationship::parent.
+    // Cold: local-space pose relative to relationship::parent.
     // Systems continue reading world-space `transform`, updated by hierarchy::update.
-    struct local_transform {
+    struct local {
         vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
         vec3f rotation = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
         vec3f scale = {.x = 1.0f, .y = 1.0f, .z = 1.0f};
@@ -89,13 +89,13 @@ namespace soul {
     // Cold: intrusive scene-graph links (zero allocation, trivially snapshottable).
     struct relationship {
         entity parent = NULL_ENTITY;
-        entity first_child  = NULL_ENTITY;
+        entity first_child = NULL_ENTITY;
         entity next_sibling = NULL_ENTITY;
         entity prev_sibling = NULL_ENTITY;
         hierarchy_flags flags = hierarchy_flags::all;
     };
 
-    // Linear motion integrated every tick by physics::update.
+    // Linear motion integrated every fixed tick by physics::update.
     struct velocity {
         vec3f direction = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
         float speed = 0.0f;
@@ -106,7 +106,7 @@ namespace soul {
     // ========================================================================
     // Compose physics behavior via orthogonal components:
     //   - collider + body            : Solid obstacle (static if imass == 0, dynamic if > 0)
-    //   - collider + trigger         : Non-blocking sensor / ghost zone (emits collision_event)
+    //   - collider + trigger         : Non-blocking sensor / ghost zone (emits event::collision)
     //   - collider + body + velocity : Moving solid constrained by world bounds
     //   - collider + trigger + vel.  : Moving sensor (e.g. piercing projectile)
     // Note: body and trigger are mutually exclusive; if both exist, trigger takes precedence.
@@ -140,22 +140,22 @@ namespace soul {
     };
 
     // Tag: renders in logical screen-space pixels (HUD) instead of camera world-space.
-    struct screen_space {};
+    struct ui {};
 
     // Tag: skips entity during world, UI, and debug rendering passes.
     struct hidden {};
 
-    // Tag: snaps transform.position to mouse screen_pos (with screen_space) or world_pos (without).
-    struct software_cursor {};
+    // Tag: snaps transform.position to mouse screen_pos (with `ui`) or world_pos (without).
+    struct cursor {};
 
     // Cold: source sub-rectangle in texture pixels (x, y, z = width, w = height).
     // When z <= 0 or w <= 0, the entire texture is sampled.
-    struct sprite_region {
+    struct region {
         vec4i rect = {};
     };
 
     // Cold: overrides default blend (blend) and sampling filter (nearest).
-    struct render_state {
+    struct material {
         blend_mode blend = blend_mode::blend;
         filter_mode filter = filter_mode::nearest;
     };
@@ -166,11 +166,11 @@ namespace soul {
     };
 
     // Cold: routes this entity's rendering into an offscreen FBO instead of the main window.
-    struct render_target {
+    struct canvas {
         asset texture = {};
     };
 
-    // Cold: frame-based spritesheet state updated by animation::update into sprite_region.
+    // Cold: frame-based spritesheet state written every tick into `region`.
     struct animator {
         float frame_duration = 0.1f;
         float elapsed = 0.0f;
@@ -193,7 +193,7 @@ namespace soul {
         right = 2
     };
 
-    struct bitmap_font {
+    struct font {
         asset texture = {};
         uint16 glyph_width = 8;
         uint16 glyph_height = 8;
@@ -202,12 +202,12 @@ namespace soul {
         uint8 last_char = 126; // '~'
     };
 
-    // Pure POD text buffer (combine with screen_space / hidden / render_state / parallax).
+    // Pure POD text buffer (combine with ui / hidden / material / parallax / canvas).
     struct text {
         static constexpr uint32 MAX_LENGTH = 128;
 
         char content[MAX_LENGTH] = {};
-        bitmap_font font = {};
+        soul::font font = {};
         color tint = {.r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f};
         vec2f offset = {.x = 0.0f, .y = 0.0f};
         float scale = 1.0f;
@@ -216,7 +216,6 @@ namespace soul {
         text_align align = text_align::left;
     };
 
-    // Free helpers for text manipulation (kept outside struct text to preserve pure POD design).
     inline void set_text(text& dst, const char* str) {
         if (str == nullptr) {
             dst.content[0] = '\0';
@@ -238,15 +237,15 @@ namespace soul {
     // ========================================================================
 
     // Listener attached to camera or player (highest active priority wins).
-    struct sound_listener {
+    struct listener {
         float max_distance = 25.0f;
         float speed_of_sound = 0.0f; // 0 = instantaneous propagation
         int32 priority = 0;
         bool active = true;
     };
 
-    // Shared playback parameters between persistent emitters and one-shot events.
-    struct sound_params {
+    // Shared playback parameters between persistent emitters and one-shot audio events.
+    struct sfx {
         asset sound = {};
         float volume = 1.0f;
         float max_distance = 0.0f; // 0 = inherit listener max_distance
@@ -255,8 +254,8 @@ namespace soul {
     };
 
     // Persistent audio source bound to an entity's transform.
-    struct sound_emitter {
-        sound_params params = {};
+    struct emitter {
+        sfx params = {};
         float timer = 0.0f;
         int32 channel = -1;
         bool loop = false;
@@ -267,89 +266,92 @@ namespace soul {
     // EVENT BUS PAYLOADS (PODs <= MAX_EVENT_PAYLOAD = 56 bytes)
     // ========================================================================
 
-    struct collision_event {
-        entity a = NULL_ENTITY;
-        entity b = NULL_ENTITY;
-        vec2f normal = {.x = 0.0f, .y = 0.0f};
-        float penetration = 0.0f;
-        bool is_trigger = false;
-    };
+    namespace event {
+        struct collision {
+            entity a = NULL_ENTITY;
+            entity b = NULL_ENTITY;
+            vec2f normal = {.x = 0.0f, .y = 0.0f};
+            float penetration = 0.0f;
+            bool is_trigger = false;
+        };
 
-    struct sound_event {
-        sound_params params = {};
-        vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
-    };
+        struct sound {
+            sfx params = {};
+            vec3f position = {.x = 0.0f, .y = 0.0f, .z = 0.0f};
+        };
+    }
 
     // ========================================================================
-    // INPUT DEVICE CONTEXTS (Updated every frame, non-snapshottable PODs)
+    // HID INPUT CONTEXTS (Updated every frame, non-snapshottable PODs)
     // ========================================================================
 
-    struct mouse_state {
-        vec2f screen_pos = {.x = 0.0f, .y = 0.0f};  // Logical pixels [0..logic_width, 0..logic_height]
-        vec2f world_pos   {.x = 0.0f, .y = 0.0f};   // World units via active camera viewport
-        vec2f delta = {.x = 0.0f, .y = 0.0f};       // Screen-space movement since previous frame
-        vec2f wheel = {.x = 0.0f, .y = 0.0f};       // Scroll delta this frame
-        uint8 buttons_down     = 0;
-        uint8 buttons_pressed  = 0;
-        uint8 buttons_released = 0;
-    };
+    namespace hid {
+        struct mouse {
+            vec2f screen_pos = {.x = 0.0f, .y = 0.0f}; // Logical pixels [0..logic_w, 0..logic_h]
+            vec2f world_pos = {.x = 0.0f, .y = 0.0f};  // World units via active camera viewport
+            vec2f delta = {.x = 0.0f, .y = 0.0f};      // Screen-space movement since previous frame
+            vec2f wheel = {.x = 0.0f, .y = 0.0f};      // Scroll delta this frame
+            uint8 buttons_down = 0;
+            uint8 buttons_pressed  = 0;
+            uint8 buttons_released = 0;
+        };
 
-    struct gamepad_state {
-        vec2f left_stick = {.x = 0.0f, .y = 0.0f};  // Radial deadzone normalized [-1..1]
-        vec2f right_stick = {.x = 0.0f, .y = 0.0f}; // Radial deadzone normalized [-1..1]
-        float left_trigger = 0.0f;                  // Normalized [0..1]
-        float right_trigger = 0.0f;                 // Normalized [0..1]
-        uint16 buttons_down = 0;
-        uint16 buttons_pressed = 0;
-        uint16 buttons_released = 0;
-        bool connected = false;
-    };
+        struct gamepad {
+            vec2f left_stick = {.x = 0.0f, .y = 0.0f};    // Radial deadzone normalized [-1..1]
+            vec2f right_stick = {.x = 0.0f, .y = 0.0f};   // Radial deadzone normalized [-1..1]
+            float left_trigger = 0.0f;                    // Normalized [0..1]
+            float right_trigger = 0.0f;                   // Normalized [0..1]
+            uint16 buttons_down = 0;
+            uint16 buttons_pressed = 0;
+            uint16 buttons_released = 0;
+            bool connected = false;
+        };
 
-    struct gamepads_state {
-        gamepad_state slots[MAX_GAMEPADS] = {};
-        int32 active_index = -1; // Most recently active connected gamepad (-1 if none)
-    };
+        struct gamepads {
+            gamepad slots[MAX_GAMEPADS] = {};
+            int32 active_index = -1; // Most recently active connected gamepad (-1 if none)
+        };
 
-    struct text_input_state {
-        static constexpr uint32 MAX_FRAME_BYTES = 64;
+        struct text {
+            static constexpr uint32 MAX_FRAME_BYTES = 64;
 
-        char buffer[MAX_FRAME_BYTES] = {}; // UTF-8 bytes received this frame (null-terminated)
-        uint8 length = 0;
-        bool active = false;
-        bool backspace = false;
-        bool submit = false;
-    };
+            char buffer[MAX_FRAME_BYTES] = {}; // UTF-8 bytes received this frame (null-terminated)
+            uint8 length = 0;
+            bool active = false;
+            bool backspace = false;
+            bool submit = false;
+        };
+    }
 
     // Free POD query helpers (no member functions on components/contexts)
-    [[nodiscard]] constexpr bool is_down(const mouse_state& m, const mouse_button btn) {
+    [[nodiscard]] constexpr bool is_down(const hid::mouse& m, const mouse_button btn) {
         const auto bit = static_cast<uint8>(btn);
         return bit > 0 && (m.buttons_down & (1u << (bit - 1u))) != 0;
     }
 
-    [[nodiscard]] constexpr bool is_pressed(const mouse_state& m, const mouse_button btn) {
+    [[nodiscard]] constexpr bool is_pressed(const hid::mouse& m, const mouse_button btn) {
         const auto bit = static_cast<uint8>(btn);
         return bit > 0 && (m.buttons_pressed & (1u << (bit - 1u))) != 0;
     }
 
-    [[nodiscard]] constexpr bool is_released(const mouse_state& m, const mouse_button btn) {
+    [[nodiscard]] constexpr bool is_released(const hid::mouse& m, const mouse_button btn) {
         const auto bit = static_cast<uint8>(btn);
         return bit > 0 && (m.buttons_released & (1u << (bit - 1u))) != 0;
     }
 
-    [[nodiscard]] constexpr bool is_down(const gamepad_state& g, const gamepad_button btn) {
+    [[nodiscard]] constexpr bool is_down(const hid::gamepad& g, const gamepad_button btn) {
         return g.connected && (g.buttons_down & (1u << static_cast<uint16>(btn))) != 0;
     }
 
-    [[nodiscard]] constexpr bool is_pressed(const gamepad_state& g, const gamepad_button btn) {
+    [[nodiscard]] constexpr bool is_pressed(const hid::gamepad& g, const gamepad_button btn) {
         return g.connected && (g.buttons_pressed & (1u << static_cast<uint16>(btn))) != 0;
     }
 
-    [[nodiscard]] constexpr bool is_released(const gamepad_state& g, const gamepad_button btn) {
+    [[nodiscard]] constexpr bool is_released(const hid::gamepad& g, const gamepad_button btn) {
         return g.connected && (g.buttons_released & (1u << static_cast<uint16>(btn))) != 0;
     }
 
-    // Applies UTF-8 frame text input and multi-byte-safe backspace to a text component.
-    inline bool apply_text_input(text& dst, const text_input_state& ti) {
+    inline bool apply_text_input(text& dst, const hid::text& ti) {
         bool changed = false;
         auto len = static_cast<uint32>(std::strlen(dst.content));
 

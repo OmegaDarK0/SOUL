@@ -28,15 +28,15 @@ namespace soul {
             const text* text_ptr = nullptr;
         };
 
-        render_state get_render_state(const registry& world, const entity e) {
-            return world.has_component<render_state>(e)
-                ? world.get_component<render_state>(e)
-                : render_state{};
+        material get_render_state(const registry& world, const entity e) {
+            return world.has_component<material>(e)
+                ? world.get_component<material>(e)
+                : material{};
         }
 
         vec4i get_sprite_region(const registry& world, const entity e) {
-            return world.has_component<sprite_region>(e)
-                ? world.get_component<sprite_region>(e).rect
+            return world.has_component<region>(e)
+                ? world.get_component<region>(e).rect
                 : vec4i{};
         }
 
@@ -164,8 +164,8 @@ namespace soul {
         uint32 s_target_config_count = 0;
 
         asset get_entity_target(const registry& world, const entity e) {
-            return world.has_component<render_target>(e)
-                ? world.get_component<render_target>(e).texture
+            return world.has_component<canvas>(e)
+                ? world.get_component<canvas>(e).texture
                 : asset{};
         }
 
@@ -235,7 +235,7 @@ namespace soul {
 
         for (const entity e : world.get_view<sprite, transform>()) {
             if (cmd_count >= s_max_render_commands) break;
-            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
+            if (world.has_component<hidden>(e) || world.has_component<ui>(e)) continue;
             if (get_entity_target(world, e) != filter_target) continue;
 
             const auto&[texture, tint, dimension, offset, pivot, flip] = world.get_component<sprite>(e);
@@ -267,7 +267,7 @@ namespace soul {
 
         for (const entity e : world.get_view<text, transform>()) {
             if (cmd_count >= s_max_render_commands) break;
-            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
+            if (world.has_component<hidden>(e) || world.has_component<ui>(e)) continue;
             if (get_entity_target(world, e) != filter_target) continue;
 
             const auto& txt = world.get_component<text>(e);
@@ -297,7 +297,7 @@ namespace soul {
     void render::draw_ui(registry& world, const VoidWindow* window, const asset_manager& assets, asset filter_target) {
         uint32 cmd_count = 0;
 
-        for (const entity e : world.get_view<sprite, transform, screen_space>()) {
+        for (const entity e : world.get_view<sprite, transform, ui>()) {
             if (cmd_count >= s_max_render_commands) break;
             if (world.has_component<hidden>(e)) continue;
             if (get_entity_target(world, e) != filter_target) continue;
@@ -326,7 +326,7 @@ namespace soul {
             };
         }
 
-        for (const entity e : world.get_view<text, transform, screen_space>()) {
+        for (const entity e : world.get_view<text, transform, ui>()) {
             if (cmd_count >= s_max_render_commands) break;
             if (world.has_component<hidden>(e)) continue;
             if (get_entity_target(world, e) != filter_target) continue;
@@ -376,9 +376,9 @@ namespace soul {
                 push_unique_target(frame_targets, frame_target_count, s_target_configs[i].texture);
             }
         }
-        for (const entity e : world.get_view<render_target>()) {
+        for (const entity e : world.get_view<canvas>()) {
             if (world.has_component<hidden>(e)) continue;
-            push_unique_target(frame_targets, frame_target_count, world.get_component<render_target>(e).texture);
+            push_unique_target(frame_targets, frame_target_count, world.get_component<canvas>(e).texture);
         }
 
         for (uint32 i = 0; i < frame_target_count; ++i) {

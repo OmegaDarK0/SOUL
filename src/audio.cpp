@@ -12,7 +12,7 @@ namespace soul {
         constexpr uint32 MAX_ACTIVE_ONESHOTS = 64;
 
         struct delayed_sound {
-            sound_event ev;
+            event::sound ev;
             float delay_remaining = 0.0f;
         };
 
@@ -54,8 +54,8 @@ namespace soul {
         listener_info find_listener(const registry& world) {
             listener_info info{};
             int32 best_priority = 0;
-            for (const entity e : world.get_view<sound_listener, transform>()) {
-                const auto& l = world.get_component<sound_listener>(e);
+            for (const entity e : world.get_view<listener, transform>()) {
+                const auto& l = world.get_component<listener>(e);
                 if (!l.active) continue;
                 if (!info.found || l.priority > best_priority) {
                     best_priority = l.priority;
@@ -95,7 +95,7 @@ namespace soul {
             void_audio_set_channel_position(channel, angle, mixer_dist);
         }
 
-        int32 play_now(const asset_manager& assets, const sound_params& params,
+        int32 play_now(const asset_manager& assets, const sfx& params,
                        const bool has_pos, const vec3f& pos, const listener_info& listener) {
             const VoidSound* snd = assets.get_sound(params.sound);
             if (snd == nullptr) return -1;
@@ -131,7 +131,7 @@ namespace soul {
             s_oneshot_count = 0;
         }
 
-        void on_sound_event(registry& world, const sound_event& ev) {
+        void on_sound_event(registry& world, const event::sound& ev) {
             if (!ev.params.sound.is_valid() || s_pending == nullptr || s_pending_count >= s_pending_cap) return;
 
             if (ev.params.cooldown > 0.0f && ev.params.sound.id < MAX_COOLDOWN_ASSETS) {
@@ -165,7 +165,7 @@ namespace soul {
     }
 
     void audio::bind_events(event_bus& events) {
-        events.subscribe<sound_event>(on_sound_event);
+        events.subscribe<event::sound>(on_sound_event);
     }
 
     void audio::clear_pending() {
@@ -215,9 +215,9 @@ namespace soul {
     }
 
     void audio::stop_destroyed(registry& world) {
-        for (const entity e : world.get_view<sound_emitter>()) {
+        for (const entity e : world.get_view<emitter>()) {
             if (!world.is_pending_destroy(e)) continue;
-            if (auto& em = world.get_component<sound_emitter>(e); em.channel >= 0) {
+            if (auto& em = world.get_component<emitter>(e); em.channel >= 0) {
                 void_audio_stop_channel(em.channel);
                 em.channel = -1;
             }
@@ -226,8 +226,8 @@ namespace soul {
 
     void audio::stop_all_emitters(registry& world) {
         stop_active_oneshots();
-        for (const entity e : world.get_view<sound_emitter>()) {
-            if (auto& em = world.get_component<sound_emitter>(e); em.channel >= 0) {
+        for (const entity e : world.get_view<emitter>()) {
+            if (auto& em = world.get_component<emitter>(e); em.channel >= 0) {
                 void_audio_stop_channel(em.channel);
                 em.channel = -1;
                 em.timer = 0.0f;
@@ -236,8 +236,8 @@ namespace soul {
     }
 
     void audio::reset_emitter_channels(registry& world) {
-        for (const entity e : world.get_view<sound_emitter>()) {
-            world.get_component<sound_emitter>(e).channel = -1;
+        for (const entity e : world.get_view<emitter>()) {
+            world.get_component<emitter>(e).channel = -1;
         }
     }
 
@@ -293,8 +293,8 @@ namespace soul {
             ++i;
         }
 
-        for (const entity e : world.get_view<sound_emitter>()) {
-            auto& em = world.get_component<sound_emitter>(e);
+        for (const entity e : world.get_view<emitter>()) {
+            auto& em = world.get_component<emitter>(e);
 
             if (em.timer > 0.0f) {
                 em.timer -= dt;

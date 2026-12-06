@@ -68,9 +68,9 @@ namespace soul {
             };
         }
 
-        void snap_cursors(registry& world, const mouse_state& mouse, const bool update_screen, const bool update_world) {
-            for (const entity e : world.get_view<software_cursor, transform>()) {
-                const bool is_ui = world.has_component<screen_space>(e);
+        void snap_cursors(registry& world, const hid::mouse& mouse, const bool update_screen, const bool update_world) {
+            for (const entity e : world.get_view<cursor, transform>()) {
+                const bool is_ui = world.has_component<ui>(e);
                 if (is_ui && !update_screen) continue;
                 if (!is_ui && !update_world) continue;
 
@@ -100,7 +100,7 @@ namespace soul {
 
     void input::poll_devices(registry& world, const VoidWindow* window) {
         // 1. Mouse (logical pixels + world units + buttons + wheel)
-        auto& mouse = world.get_context<mouse_state>();
+        auto& mouse = world.get_context<hid::mouse>();
         float mx = 0.0f;
         float my = 0.0f;
         void_input_get_mouse_pos(window, &mx, &my);
@@ -132,12 +132,12 @@ namespace soul {
         snap_cursors(world, mouse, true, true);
 
         // 2. Gamepads / Steam Deck (4 slots, radial deadzone, active slot tracking)
-        auto& pads = world.get_context<gamepads_state>();
+        auto& pads = world.get_context<hid::gamepads>();
         int32 first_connected = -1;
 
         for (uint32 idx = 0; idx < MAX_GAMEPADS; ++idx) {
-            gamepad_state& slot = pads.slots[idx];
-            slot = gamepad_state{};
+            hid::gamepad& slot = pads.slots[idx];
+            slot = hid::gamepad{};
 
             const int pad_id = static_cast<int>(idx);
             if (!void_input_is_gamepad_connected(pad_id)) continue;
@@ -182,7 +182,7 @@ namespace soul {
         }
 
         // 3. UTF-8 Text Input (buffer cleared each frame by VOID)
-        auto& ti = world.get_context<text_input_state>();
+        auto& ti = world.get_context<hid::text>();
         ti.active = void_input_is_text_active();
         ti.backspace = ti.active && void_input_is_key_just_pressed(VOID_KEY_BACKSPACE);
         ti.submit = ti.active && void_input_is_key_just_pressed(VOID_KEY_ENTER);
@@ -192,8 +192,8 @@ namespace soul {
         if (ti.active) {
             if (const char* utf8 = void_input_get_text(); utf8 != nullptr && utf8[0] != '\0') {
                 auto len = static_cast<uint32>(std::strlen(utf8));
-                if (len >= text_input_state::MAX_FRAME_BYTES) {
-                    len = text_input_state::MAX_FRAME_BYTES - 1;
+                if (len >= hid::text::MAX_FRAME_BYTES) {
+                    len = hid::text::MAX_FRAME_BYTES - 1;
                     while (len > 0 && (static_cast<uint8>(utf8[len]) & 0xC0u) == 0x80u) {
                         len--;
                     }
@@ -206,14 +206,14 @@ namespace soul {
     }
 
     void input::sync_world_cursor(registry& world) {
-        auto& mouse = world.get_context<mouse_state>();
+        auto& mouse = world.get_context<hid::mouse>();
         mouse.world_pos = screen_to_world(world, mouse.screen_pos);
         snap_cursors(world, mouse, false, true);
     }
 
     void input::process_player_movement(registry& world) {
-        const bool text_active = world.get_context<text_input_state>().active;
-        const auto&[slots, active_index] = world.get_context<gamepads_state>();
+        const bool text_active = world.get_context<hid::text>().active;
+        const auto&[slots, active_index] = world.get_context<hid::gamepads>();
 
         for (const entity e : world.get_view<controller::player, velocity>()) {
             auto&[direction, speed] = world.get_component<velocity>(e);
@@ -227,7 +227,7 @@ namespace soul {
             }
 
             if (active_index >= 0) {
-                const gamepad_state& pad = slots[active_index];
+                const hid::gamepad& pad = slots[active_index];
                 direction.x += pad.left_stick.x;
                 direction.y += pad.left_stick.y;
 

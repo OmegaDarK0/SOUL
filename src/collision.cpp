@@ -105,7 +105,7 @@ namespace soul {
 
                             const bool obstacle_is_dynamic = world.has_component<velocity>(obstacle);
                             if (!obstacle_is_dynamic || p_entity < obstacle) {
-                                events.publish(collision_event{
+                                events.publish(event::collision{
                                     .a = p_entity,
                                     .b = obstacle,
                                     .normal = normal,

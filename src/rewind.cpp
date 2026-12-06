@@ -348,6 +348,39 @@ namespace soul {
         return slot < s_save_slot_count && s_save_slots[slot].valid;
     }
 
+    uint64 rewind::get_state_size(const registry& world, const timeline_log& timeline) {
+        return sizeof(save_state_header) + world.get_snapshot_size() + timeline.get_serialized_size();
+    }
+
+    void rewind::pack_state(void* dst, const registry& world, const timeline_log& timeline, const uint64 tick) {
+        auto* out = static_cast<uint8*>(dst);
+        const uint64 reg_bytes = world.get_snapshot_size();
+        write_state_header(out, world, reg_bytes, timeline.total_count(), tick);
+        world.save_snapshot(out + sizeof(save_state_header));
+        timeline.save_raw(out + sizeof(save_state_header) + reg_bytes);
+    }
+
+    bool rewind::unpack_state(const void* src, const uint64 total_bytes, registry& world,
+                              timeline_log& timeline, uint64& out_tick, const char* label) {
+        const auto* in = static_cast<const uint8*>(src);
+        save_state_header hdr{};
+        if (!validate_state_header(in, total_bytes, world, hdr, label)) {
+            return false;
+        }
+
+        const uint8* cursor = in + sizeof(save_state_header);
+        world.load_snapshot(cursor);
+        cursor += hdr.registry_size;
+
+        if (!timeline.load_raw(cursor, static_cast<uint32>(hdr.timeline_count))) {
+            SOUL_LOG_WARN("[STATE] Timeline capacity too small to restore %" PRIu64 " entries.", hdr.timeline_count);
+            timeline.clear();
+        }
+
+        out_tick = hdr.tick;
+        return true;
+    }
+
     bool rewind::save_state_slot(const uint32 slot, const registry& world,
                                  const timeline_log& timeline, const uint64 tick) {
         if (slot >= s_save_slot_count) {
@@ -355,8 +388,7 @@ namespace soul {
             return false;
         }
 
-        const uint64 reg_bytes = world.get_snapshot_size();
-        const uint64 total_bytes = sizeof(save_state_header) + reg_bytes + timeline.get_serialized_size();
+        const uint64 total_bytes = get_state_size(world, timeline);
         if (total_bytes > s_save_slot_cap) {
             SOUL_LOG_ERROR("[STATE] Slot %" PRIu32 " too small (need %" PRIu64 " B, cap %" PRIu64 " B).",
                            slot, total_bytes, s_save_slot_cap);
@@ -364,9 +396,7 @@ namespace soul {
         }
 
         ram_save_slot& dst = s_save_slots[slot];
-        write_state_header(dst.data, world, reg_bytes, timeline.total_count(), tick);
-        world.save_snapshot(dst.data + sizeof(save_state_header));
-        timeline.save_raw(dst.data + sizeof(save_state_header) + reg_bytes);
+        pack_state(dst.data, world, timeline, tick);
         dst.used_bytes = total_bytes;
         dst.valid = true;
 
@@ -383,90 +413,12 @@ namespace soul {
         }
 
         const ram_save_slot& src = s_save_slots[slot];
-        save_state_header hdr{};
-        if (!validate_state_header(src.data, src.used_bytes, world, hdr, "RAM slot")) {
+        if (!unpack_state(src.data, src.used_bytes, world, timeline, out_tick, "RAM slot")) {
             return false;
         }
 
-        const uint8* cursor = src.data + sizeof(save_state_header);
-        world.load_snapshot(cursor);
-        cursor += hdr.registry_size;
-
-        if (!timeline.load_raw(cursor, static_cast<uint32>(hdr.timeline_count))) {
-            SOUL_LOG_WARN("[STATE] Timeline capacity too small to restore %" PRIu64 " entries.", hdr.timeline_count);
-            timeline.clear();
-        }
-
-        out_tick = hdr.tick;
         SOUL_LOG_OK("[STATE] Loaded RAM slot %" PRIu32 " (tick %" PRIu64 ", %" PRIu64 " KiB).",
                     slot, out_tick, (src.used_bytes + 1023) / 1024);
-        return true;
-    }
-
-    bool rewind::save_state_file(const char* filepath, const registry& world,
-                                 const timeline_log& timeline, const uint64 tick, VoidArena* scratch_arena) {
-        if (filepath == nullptr || filepath[0] == '\0' || scratch_arena == nullptr) return false;
-
-        const uint64 reg_bytes = world.get_snapshot_size();
-        const uint64 total_bytes = sizeof(save_state_header) + reg_bytes + timeline.get_serialized_size();
-        if (const VoidArenaStats stats = void_arena_get_stats(scratch_arena);
-            total_bytes + 64 > stats.capacity - stats.used) {
-            SOUL_LOG_ERROR("[STATE] FRAME arena too small for save state (need %" PRIu64 " B, free %" PRIu64 " B).",
-                           total_bytes, stats.capacity - stats.used);
-            return false;
-        }
-
-        const arena_scope scratch(scratch_arena);
-        auto* buffer = static_cast<uint8*>(void_arena_alloc(scratch_arena, total_bytes, 16));
-        if (buffer == nullptr) return false;
-
-        write_state_header(buffer, world, reg_bytes, timeline.total_count(), tick);
-        world.save_snapshot(buffer + sizeof(save_state_header));
-        timeline.save_raw(buffer + sizeof(save_state_header) + reg_bytes);
-
-        if (!void_file_write(filepath, buffer, total_bytes)) {
-            SOUL_LOG_ERROR("[STATE] Failed to write save state: %s", filepath);
-            return false;
-        }
-
-        SOUL_LOG_OK("[STATE] Saved file '%s' (tick %" PRIu64 ", %" PRIu64 " KiB).",
-                    filepath, tick, (total_bytes + 1023) / 1024);
-        return true;
-    }
-
-    bool rewind::load_state_file(const char* filepath, registry& world,
-                                 timeline_log& timeline, uint64& out_tick, VoidArena* scratch_arena) {
-        if (filepath == nullptr || filepath[0] == '\0' || scratch_arena == nullptr) return false;
-        if (!void_file_exists(filepath)) {
-            SOUL_LOG_WARN("[STATE] Save state file not found: %s", filepath);
-            return false;
-        }
-
-        const arena_scope scratch(scratch_arena);
-        VoidArena* prev_default = void_memory_get_default_arena();
-        void_memory_set_default_arena(scratch_arena);
-
-        uint64 file_size = 0;
-        const auto* raw = static_cast<const uint8*>(void_file_read(filepath, &file_size));
-        void_memory_set_default_arena(prev_default);
-
-        save_state_header hdr{};
-        if (!validate_state_header(raw, file_size, world, hdr, filepath)) {
-            return false;
-        }
-
-        const uint8* cursor = raw + sizeof(save_state_header);
-        world.load_snapshot(cursor);
-        cursor += hdr.registry_size;
-
-        if (!timeline.load_raw(cursor, static_cast<uint32>(hdr.timeline_count))) {
-            SOUL_LOG_WARN("[STATE] Timeline capacity too small to restore %" PRIu64 " entries.", hdr.timeline_count);
-            timeline.clear();
-        }
-
-        out_tick = hdr.tick;
-        SOUL_LOG_OK("[STATE] Loaded file '%s' (tick %" PRIu64 ", %" PRIu64 " KiB).",
-                    filepath, out_tick, (file_size + 1023) / 1024);
         return true;
     }
 

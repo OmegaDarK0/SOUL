@@ -5,6 +5,11 @@
 #include "souldef.hpp"
 #include "math.hpp"
 #include "random.hpp"
+#include "storage.hpp"
+
+// ============================================================================
+// SYMBOL VISIBILITY & BUILD PROFILE MACROS
+// ============================================================================
 
 #if defined(_WIN32) || defined(__CYGWIN__)
     #define SOUL_EXPORT __declspec(dllexport)
@@ -25,12 +30,30 @@
     #define SOUL_API SOUL_IMPORT
 #endif
 
+// Dissociates developer tools (overlay, memory gauges, dev controls) from NDEBUG.
+// Build profiles:
+//   Debug   : -Og -g                          (SOUL_DEVTOOLS=1)
+//   Profile : -O2 -g -DNDEBUG -DSOUL_DEVTOOLS=1
+//   Release : -O2 -g -DNDEBUG -DSOUL_DEVTOOLS=0
+#ifndef SOUL_DEVTOOLS
+    #ifdef NDEBUG
+        #define SOUL_DEVTOOLS 0
+    #else
+        #define SOUL_DEVTOOLS 1
+    #endif
+#endif
+
 namespace soul {
+
+    // ========================================================================
+    // INTERNAL ABI BRIDGES
+    // ========================================================================
 
     namespace internal {
         SOUL_API void* arena_alloc(arena* target, uint64 size, uint32 alignment);
         SOUL_API void log_push(log_level level, const char* file, int line, const char* fmt, ...);
         [[noreturn]] SOUL_API void assert_fail(const char* condition, const char* file, int line);
+
         SOUL_API component get_component_id_for_type(const char* type_name);
         SOUL_API uint32 get_context_id_for_type(const char* type_name);
         SOUL_API event_type get_event_id_for_type(const char* type_name);
@@ -77,6 +100,10 @@ namespace soul {
         return id;
     }
 
+    // ========================================================================
+    // ECS REGISTRY
+    // ========================================================================
+
     class SOUL_API registry {
         friend class vessel;
 
@@ -103,6 +130,11 @@ namespace soul {
     public:
         [[nodiscard]] entity create_entity();
         void destroy_entity(entity e);
+        void queue_destroy(entity e);
+        [[nodiscard]] bool is_pending_destroy(entity e) const;
+        void flush_destroyed();
+        void clear_entities();
+
         [[nodiscard]] bool is_alive(entity e) const;
         [[nodiscard]] uint32 get_alive_count() const;
 
@@ -110,11 +142,6 @@ namespace soul {
         [[nodiscard]] uint64 get_snapshot_schema() const;
         void save_snapshot(void* dst) const;
         void load_snapshot(const void* src);
-
-        void queue_destroy(entity e);
-        [[nodiscard]] bool is_pending_destroy(entity e) const;
-        void flush_destroyed();
-        void clear_entities();
 
         template <typename T>
         void register_component() {
@@ -214,6 +241,10 @@ namespace soul {
         }
     };
 
+    // ========================================================================
+    // EVENT BUS
+    // ========================================================================
+
     class SOUL_API event_bus {
         friend class vessel;
 
@@ -232,7 +263,6 @@ namespace soul {
     public:
         void dispatch(registry& world);
         void clear_subscribers();
-
         void clear();
 
         template <typename T>
@@ -261,6 +291,10 @@ namespace soul {
             unsubscribe_raw(get_event_type<T>(), reinterpret_cast<erased_fn>(callback));
         }
     };
+
+    // ========================================================================
+    // TIMELINE LOG (Tick-stamped POD History)
+    // ========================================================================
 
     class SOUL_API timeline_log {
         friend class vessel;
@@ -313,6 +347,10 @@ namespace soul {
         }
     };
 
+    // ========================================================================
+    // HIGH-RESOLUTION CLOCK
+    // ========================================================================
+
     class SOUL_API clock {
         uint64 m_start = 0;
 
@@ -324,17 +362,13 @@ namespace soul {
         [[nodiscard]] double elapsed() const;
     };
 
+    // ========================================================================
+    // ENGINE CONFIGURATION
+    // ========================================================================
+
     struct config {
+        // --- Window & Display ---
         const char* title = "SOUL ENGINE";
-
-        uint64 random_seed = 0; // 0 = hardware entropy via void_get_random_seed()
-
-        uint64 memory_size = 4 * MiB;
-        uint64 engine_memory_size = 0;
-        uint64 world_memory_size = 0;
-        uint64 stage_memory_size = 0;
-        uint64 frame_memory_size = 256 * KiB;
-
         uint32 window_width = 1280;
         uint32 window_height = 720;
         uint32 logic_width = 800;
@@ -342,39 +376,52 @@ namespace soul {
         window_flags win_flags = window_flags::shown;
         render_flags rnd_flags = render_flags::accelerated | render_flags::present_vsync | render_flags::target_texture;
 
+        // --- Memory Arenas ---
+        uint64 memory_size = 4 * MiB;
+        uint64 engine_memory_size = 0;
+        uint64 world_memory_size = 0;
+        uint64 stage_memory_size = 0;
+        uint64 frame_memory_size = 256 * KiB;
+
+        // --- World & Spatial Grid ---
         float world_width = 12.5f;
         float world_height = 9.375f;
         float ppu = 64.0f;
-
-        uint32 max_entities = 256;
-        uint32 max_assets = 64;
-        uint32 max_render_commands = 512;
-        uint32 max_jobs = 64;
-
         uint32 grid_width = 0;
         uint32 grid_height = 0;
         float cell_size = 2.0f;
 
+        // --- Engine Capacities ---
+        uint32 max_entities = 256;
+        uint32 max_assets = 64;
+        uint32 max_render_commands = 512;
+        uint32 max_jobs = 64;
+        uint32 max_events = 512;
+        uint32 max_audio_queue = 64;
+
+        // --- Time, PRNG & Simulation ---
+        uint64 random_seed = 0; // 0 = hardware entropy via void_get_random_seed()
         uint32 target_fps = 0;
         float dt_smoothing = 0.0f;
         float max_dt = 0.05f;
         float fixed_dt = 1.0f / 60.0f;
-
-        uint32 max_events = 512;
-        uint32 max_audio_queue = 64;
-
         float time_scale = 1.0f;
-        float rewind_speed = 1.0f;
 
+        // --- Rewind & Save States ---
         uint64 rewind_buffer_size = 0;
         uint32 rewind_snapshot_interval = 1;
+        float rewind_speed = 1.0f;
         uint32 max_timeline_records = 512;
-
         uint32 save_state_slots = 0;
         uint64 save_state_slot_size = 128 * KiB;
 
+        // --- Input (HID) ---
         float gamepad_deadzone = 0.15f;
     };
+
+    // ========================================================================
+    // ENGINE FACADE (VESSEL)
+    // ========================================================================
 
     using vessel_update_fn = void (*)(registry& world, float dt);
 
@@ -382,74 +429,89 @@ namespace soul {
         vessel_update_fn m_update = nullptr;
         vessel_update_fn m_frame_update = nullptr;
 
+        static bool save_data_raw(const char* filepath, const void* data, uint64 size, uint32 version);
+        static bool load_data_raw(const char* filepath, void* out_data, uint64 expected_size, uint32 expected_version);
+
     public:
+        // --- 1. Lifecycle & World ---
         vessel(int argc, char* argv[], config config);
         ~vessel();
 
         vessel(const vessel&) = delete;
         vessel& operator=(const vessel&) = delete;
 
+        void set_update(const vessel_update_fn func) { m_update = func; }
+        void set_frame_update(const vessel_update_fn func) { m_frame_update = func; }
+        void run() const;
+
+        static registry& get_world();
+        static const window* get_window();
+        static void reset_stage();
+        static void reset_world(bool clear_subscribers = false);
+        static void exit();
+
+        // --- 2. Memory (Arenas) ---
+        static arena* get_world_arena();
+        static arena* get_stage_arena();
+        static arena* get_frame_arena();
+        static arena* create_arena(const char* name, uint64 capacity, arena* parent = nullptr);
+        static void reset_arena(arena* target);
+        static void print_memory();
+
+        // --- 3. Time & PRNG ---
+        static void set_target_fps(uint32 fps);
+        static void set_time_scale(float scale);
+        static float get_time_scale();
+        static uint64 get_current_tick();
+        static uint64 get_random_seed();
+
+        // --- 4. Events & Timeline ---
+        static event_bus& get_events();
+        static timeline_log& get_timeline();
+
+        // --- 5. Rewind & RAM Save States ---
+        static void set_rewinding(bool active);
+        static bool is_rewinding();
+        static void set_rewind_speed(float speed);
+        static float get_rewind_speed();
+        static uint32 get_rewind_count();
+        static void clear_rewind_history();
+
+        static bool save_state(uint32 slot = 0);
+        static bool load_state(uint32 slot = 0);
+        static bool has_state(uint32 slot = 0);
+        static void clear_states();
+
+        // --- 6. Persistence (Disk I/O) ---
+        static bool file_exists(const char* filepath);
+        static bool save_state_file(const char* filepath);
+        static bool load_state_file(const char* filepath);
+
+        template <typename T>
+        static bool save_data(const char* filepath, const T& data, const uint32 version = 1) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL persistent data must be a trivially copyable POD.");
+            return save_data_raw(filepath, &data, sizeof(T), version);
+        }
+
+        template <typename T>
+        static bool load_data(const char* filepath, T& out_data, const uint32 expected_version = 1) {
+            static_assert(std::is_trivially_copyable_v<T>,
+                          "SOUL persistent data must be a trivially copyable POD.");
+            return load_data_raw(filepath, &out_data, sizeof(T), expected_version);
+        }
+
+        static bool save_config(const char* filepath, const config_store& store);
+        static bool load_config(const char* filepath, config_store& out_store);
+
+        // --- 7. Hierarchy (Scene Graph) ---
         static bool attach(entity child, entity parent,
                            hierarchy_flags flags = hierarchy_flags::all,
                            bool keep_world_transform = false);
         static void detach(entity child);
         static entity get_parent(entity child);
 
-        static uint64 get_random_seed();
-
-        static registry& get_world();
-        static asset load_texture(const char* name);
-        static void release_texture(asset handle);
-        static asset create_texture(int32 width, int32 height, const void* pixels);
-        static void update_texture(asset handle, const void* pixels);
-        static void update_texture_rect(asset handle, vec4i rect, const void* pixels);
-        static vec2i get_texture_size(asset handle);
-
-        static asset create_render_target(int32 width, int32 height);
-        static void configure_render_target(asset target, color clear_color, bool auto_clear = true);
-        static void clear_render_target(asset target, color clear_color = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 0.0f});
-        static const window* get_window();
-        static void print_memory();
-
-        static void set_time_scale(float scale);
-        static void set_target_fps(uint32 fps);
-
-        static float get_time_scale();
-        static void set_rewind_speed(float speed);
-        static float get_rewind_speed();
-
-        static event_bus& get_events();
-
-        static arena* get_world_arena();
-        static arena* get_stage_arena();
-        static arena* get_frame_arena();
-        static arena* create_arena(const char* name, uint64 capacity, arena* parent = nullptr);
-        static void reset_arena(arena* target);
-
-        static void reset_stage();
-        static void reset_world(bool clear_subscribers = false);
-
-        static asset load_sound(const char* name);
-        static void release_sound(asset handle);
-        static asset load_music(const char* name);
-        static void release_music(asset handle);
-
-        static void play_music(asset handle, bool loop = true);
-        static void stop_music();
-        static void pause_music();
-        static void resume_music();
-        static void set_master_volume(float volume);
-        static void set_music_volume(float volume);
-        static void fade_music(float target_volume, float duration);
-
-        static timeline_log& get_timeline();
-
-        static void set_rewinding(bool active);
-        static bool is_rewinding();
-        static uint32 get_rewind_count();
-        static uint64 get_current_tick();
-        static void clear_rewind_history();
-
+        // --- 8. Input (HID) ---
         static bool is_key_down(key_code key);
         static bool is_key_pressed(key_code key);
         static bool is_key_released(key_code key);
@@ -464,21 +526,35 @@ namespace soul {
         static void stop_text_input();
         static bool is_text_input_active();
 
-        static bool save_state(uint32 slot = 0);
-        static bool load_state(uint32 slot = 0);
-        static bool has_state(uint32 slot = 0);
-        static void clear_states();
+        // --- 9. Assets & Render (Textures / FBO) ---
+        static asset load_texture(const char* name);
+        static void release_texture(asset handle);
+        static asset create_texture(int32 width, int32 height, const void* pixels);
+        static void update_texture(asset handle, const void* pixels);
+        static void update_texture_rect(asset handle, vec4i rect, const void* pixels);
+        static vec2i get_texture_size(asset handle);
 
-        static bool save_state_file(const char* filepath);
-        static bool load_state_file(const char* filepath);
+        static asset create_render_target(int32 width, int32 height);
+        static void configure_render_target(asset target, color clear_color, bool auto_clear = true);
+        static void clear_render_target(asset target, color clear_color = {.r = 0.0f, .g = 0.0f, .b = 0.0f, .a = 0.0f});
 
-        void set_frame_update(const vessel_update_fn func) { m_frame_update = func; }
-        void set_update(const vessel_update_fn func) { m_update = func; }
+        // --- 10. Audio ---
+        static asset load_sound(const char* name);
+        static void release_sound(asset handle);
+        static asset load_music(const char* name);
+        static void release_music(asset handle);
 
+        static void play_music(asset handle, bool loop = true);
+        static void stop_music();
+        static void pause_music();
+        static void resume_music();
+        static void set_master_volume(float volume);
+        static void set_music_volume(float volume);
+        static void fade_music(float target_volume, float duration);
+
+        // --- 11. DevTools / Debug ---
         static void set_debug_overlay(bool enabled);
         static bool is_debug_overlay_enabled();
-
-        void run() const;
     };
 
     inline vessel init(const int argc, char* argv[], const config& config = {}) {
@@ -486,6 +562,10 @@ namespace soul {
     }
 
 }
+
+// ============================================================================
+// LOGGING & ASSERTION MACROS
+// ============================================================================
 
 #define SOUL_LOG_DEBUG(...) ::soul::internal::log_push(::soul::log_level::debug, __FILE__, __LINE__, __VA_ARGS__)
 #define SOUL_LOG_OK(...)    ::soul::internal::log_push(::soul::log_level::ok,    __FILE__, __LINE__, __VA_ARGS__)

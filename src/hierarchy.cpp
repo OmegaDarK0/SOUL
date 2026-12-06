@@ -9,7 +9,7 @@ namespace soul {
         constexpr uint32 MAX_HIERARCHY_DEPTH = 32;
 
         // Composes T_world = T_parent * T_local (2D clockwise rotation matching SDL2 + relative Z depth)
-        transform compose_transform(const transform& parent, const local_transform& local, const hierarchy_flags flags) {
+        transform compose_transform(const transform& parent, const local& local, const hierarchy_flags flags) {
             const bool inh_pos = has_flag(flags, hierarchy_flags::inherit_pos);
             const bool inh_rot = has_flag(flags, hierarchy_flags::inherit_rot);
             const bool inh_scale = has_flag(flags, hierarchy_flags::inherit_scale);
@@ -51,12 +51,12 @@ namespace soul {
         }
 
         // Computes T_local = T_parent^-1 * T_world so the child keeps its exact world pose on attach
-        local_transform compute_inverse_local(const transform& parent, const transform& world_tr, const hierarchy_flags flags) {
+        local compute_inverse_local(const transform& parent, const transform& world_tr, const hierarchy_flags flags) {
             const bool inh_pos = has_flag(flags, hierarchy_flags::inherit_pos);
             const bool inh_rot = has_flag(flags, hierarchy_flags::inherit_rot);
             const bool inh_scale = has_flag(flags, hierarchy_flags::inherit_scale);
 
-            local_transform out{};
+            local out{};
 
             if (inh_scale) {
                 out.scale = {
@@ -152,9 +152,9 @@ namespace soul {
                 if (cur_rel.parent != NULL_ENTITY &&
                     world.has_component<transform>(cur_rel.parent) &&
                     world.has_component<transform>(current) &&
-                    world.has_component<local_transform>(current)) {
+                    world.has_component<local>(current)) {
                     const auto& parent_tr = world.get_component<transform>(cur_rel.parent);
-                    const auto& local_tr  = world.get_component<local_transform>(current);
+                    const auto& local_tr  = world.get_component<local>(current);
                     world.get_component<transform>(current) = compose_transform(parent_tr, local_tr, cur_rel.flags);
                 }
 
@@ -201,7 +201,7 @@ namespace soul {
         }
 
         // Preserve existing local_transform if already attached unless keep_world_transform is requested
-        const bool had_local = world.has_component<local_transform>(child);
+        const bool had_local = world.has_component<local>(child);
         if (world.has_component<relationship>(child) && world.get_component<relationship>(child).parent != NULL_ENTITY) {
             unlink_from_parent(world, child);
         }
@@ -216,15 +216,15 @@ namespace soul {
         if (keep_world_transform) {
             const auto& parent_tr = world.get_component<transform>(parent);
             const auto& child_tr  = world.get_component<transform>(child);
-            const local_transform local = compute_inverse_local(parent_tr, child_tr, flags);
+            const local inv_local = compute_inverse_local(parent_tr, child_tr, flags);
             if (had_local) {
-                world.get_component<local_transform>(child) = local;
+                world.get_component<local>(child) = inv_local;
             } else {
-                world.add_component(child, local);
+                world.add_component(child, inv_local);
             }
         } else if (!had_local) {
             const auto&[position, rotation, scale] = world.get_component<transform>(child);
-            world.add_component(child, local_transform{
+            world.add_component(child, local{
                 .position = position,
                 .rotation = rotation,
                 .scale = scale
@@ -248,7 +248,7 @@ namespace soul {
         // Immediately sync world transform for child and its subtree
         world.get_component<transform>(child) = compose_transform(
             world.get_component<transform>(parent),
-            world.get_component<local_transform>(child),
+            world.get_component<local>(child),
             flags
         );
         propagate_subtree(world, child);
@@ -257,8 +257,8 @@ namespace soul {
 
     void hierarchy::detach(registry& world, const entity child) {
         unlink_from_parent(world, child);
-        if (world.is_alive(child) && world.has_component<local_transform>(child)) {
-            world.remove_component<local_transform>(child);
+        if (world.is_alive(child) && world.has_component<local>(child)) {
+            world.remove_component<local>(child);
         }
     }
 

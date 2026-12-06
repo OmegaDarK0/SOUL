@@ -1,5 +1,5 @@
 NAME    := SOUL
-VERSION := 0.1.0-alpha
+VERSION := 0.1.0-beta
 
 ifeq ($(OS),Windows_NT)
     HOST_OS := windows
@@ -213,17 +213,26 @@ ifeq ($(BUILD_OS),windows)
 endif
 
 ifeq ($(MODE),debug)
-    CFLAGS  += -Og -g
+    CFLAGS  += -Og -g -DSOUL_DEVTOOLS=1
     ifeq ($(BUILD_OS),windows)
         OSFLAG := -mconsole
     endif
-else
-    CFLAGS  += -O2 -g -fstack-protector-strong -fstack-clash-protection -fcf-protection -D_FORTIFY_SOURCE=2 -DNDEBUG
+else ifeq ($(MODE),profile)
+    CFLAGS  += -O2 -g -fstack-protector-strong -fstack-clash-protection -fcf-protection -D_FORTIFY_SOURCE=2 -DNDEBUG -DSOUL_DEVTOOLS=1
+    ifeq ($(BUILD_OS),windows)
+        OSFLAG := -mconsole
+    else ifeq ($(BUILD_OS),linux)
+        LDFLAGS += -Wl,-z,relro,-z,now
+    endif
+else ifeq ($(MODE),release)
+    CFLAGS  += -O2 -g -fstack-protector-strong -fstack-clash-protection -fcf-protection -D_FORTIFY_SOURCE=2 -DNDEBUG -DSOUL_DEVTOOLS=0
     ifeq ($(BUILD_OS),windows)
         OSFLAG := -mwindows
     else ifeq ($(BUILD_OS),linux)
         LDFLAGS += -Wl,-z,relro,-z,now
     endif
+else
+    $(error "Unsupported MODE '$(MODE)'. Expected: debug, profile, or release.")
 endif
 
 CCFLAGS  := $(CFLAGS) -std=c17
@@ -261,7 +270,7 @@ define SYNC_VENDOR
     fi
 endef
 
-.PHONY: all lib stub run debug clean fclean distclean purge re prerelease release info
+.PHONY: all lib stub run debug profile clean fclean distclean purge re prerelease release info
 
 all: $(BUILD_BIN) $(BUILD_STUB)
 
@@ -306,6 +315,9 @@ run: all
 debug:
 	@$(MAKE) --no-print-directory all MODE=debug
 	@gdb $(BUILD_BIN)
+
+profile:
+	@$(MAKE) --no-print-directory all MODE=profile
 
 clean:
 	@rm -rf $(OBJ_DIR) $(DEP_DIR) $(MODE_STAMP)

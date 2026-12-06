@@ -4,7 +4,7 @@
 namespace soul {
 
     void animation::update(registry& world, const float dt) {
-        for (const entity e : world.get_view<animator, sprite_region>()) {
+        for (const entity e : world.get_view<animator, region>()) {
             auto& anim = world.get_component<animator>(e);
             if (anim.columns == 0 || anim.frame_count == 0 || anim.frame_width == 0 || anim.frame_height == 0) {
                 continue;
@@ -36,7 +36,7 @@ namespace soul {
             }
 
             const uint32 frame_idx = static_cast<uint32>(anim.start_frame) + static_cast<uint32>(anim.current_frame);
-            world.get_component<sprite_region>(e).rect = {
+            world.get_component<region>(e).rect = {
                 .x = static_cast<int32>((frame_idx % anim.columns) * anim.frame_width),
                 .y = static_cast<int32>((frame_idx / anim.columns) * anim.frame_height),
                 .z = static_cast<int32>(anim.frame_width),

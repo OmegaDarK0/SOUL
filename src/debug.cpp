@@ -236,8 +236,8 @@ namespace soul {
         }
 
         for (const entity e : world.get_view<transform, sprite>()) {
-            if (world.has_component<hidden>(e) || world.has_component<screen_space>(e)) continue;
-            if (world.has_component<render_target>(e) && world.get_component<render_target>(e).texture.is_valid()) continue;
+            if (world.has_component<hidden>(e) || world.has_component<ui>(e)) continue;
+            if (world.has_component<canvas>(e) && world.get_component<canvas>(e).texture.is_valid()) continue;
 
             const auto& t = world.get_component<transform>(e);
             const auto& s = world.get_component<sprite>(e);
