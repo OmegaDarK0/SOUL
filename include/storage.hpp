@@ -53,12 +53,16 @@ namespace soul {
             if (idx < 0) {
                 if (store.count >= config_store::MAX_ENTRIES) return false;
                 idx = static_cast<int32>(store.count++);
-                std::strncpy(store.entries[idx].key, key, config_entry::MAX_KEY_LEN - 1);
-                store.entries[idx].key[config_entry::MAX_KEY_LEN - 1] = '\0';
+                size_t klen = std::strlen(key);
+                if (klen >= config_entry::MAX_KEY_LEN) klen = config_entry::MAX_KEY_LEN - 1;
+                std::memcpy(store.entries[idx].key, key, klen);
+                store.entries[idx].key[klen] = '\0';
             }
 
-            std::strncpy(store.entries[idx].value, safe_val, config_entry::MAX_VAL_LEN - 1);
-            store.entries[idx].value[config_entry::MAX_VAL_LEN - 1] = '\0';
+            size_t vlen = std::strlen(safe_val);
+            if (vlen >= config_entry::MAX_VAL_LEN) vlen = config_entry::MAX_VAL_LEN - 1;
+            if (vlen > 0) std::memcpy(store.entries[idx].value, safe_val, vlen);
+            store.entries[idx].value[vlen] = '\0';
             return true;
         }
 

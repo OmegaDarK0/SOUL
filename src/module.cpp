@@ -23,12 +23,22 @@ namespace soul {
         uint32 s_next_id = 1;
         float s_poll_accum = 0.0f;
 
+#if SOUL_DEVTOOLS
         const char* get_lib_ext() {
-#ifdef _WIN32
+    #ifdef _WIN32
             return ".dll";
-#else
+    #else
             return ".so";
+    #endif
+        }
 #endif
+
+        void copy_str(char* dst, const size_t cap, const char* src) {
+            if (cap == 0) return;
+            size_t len = src != nullptr ? std::strlen(src) : 0;
+            if (len >= cap) len = cap - 1;
+            if (len > 0) std::memcpy(dst, src, len);
+            dst[len] = '\0';
         }
 
         void remove_live_copy(module_slot& slot) {
@@ -51,10 +61,10 @@ namespace soul {
                     return false;
                 }
             } else {
-                std::strncpy(slot.live_path, slot.source_path, sizeof(slot.live_path) - 1);
+                copy_str(slot.live_path, sizeof(slot.live_path), slot.source_path);
             }
 #else
-            std::strncpy(slot.live_path, slot.source_path, sizeof(slot.live_path) - 1);
+            copy_str(slot.live_path, sizeof(slot.live_path), slot.source_path);
 #endif
             void* handle = void_library_load(slot.live_path);
             if (handle == nullptr) {
@@ -133,7 +143,7 @@ namespace soul {
 
         *free_slot = {};
         free_slot->id = s_next_id++;
-        std::strncpy(free_slot->source_path, filepath, sizeof(free_slot->source_path) - 1);
+        copy_str(free_slot->source_path, sizeof(free_slot->source_path), filepath);
 
         if (!open_library(*free_slot)) {
             *free_slot = {};

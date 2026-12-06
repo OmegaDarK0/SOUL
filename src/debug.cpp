@@ -341,9 +341,5 @@ namespace soul {
             s_font_tex = nullptr;
         }
     }
-#else
-    void debug::draw_status_bar(const registry&, const VoidWindow*, const memory_arenas&) {}
-    void debug::exit() {}
 #endif
-
 }
