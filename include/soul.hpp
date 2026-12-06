@@ -247,6 +247,7 @@ namespace soul {
 
     class SOUL_API event_bus {
         friend class vessel;
+        friend struct modules;
 
         using erased_fn = void (*)();
         using trampoline_fn = void (*)(registry& world, const void* payload, erased_fn fn);
@@ -259,6 +260,9 @@ namespace soul {
         bool publish_raw(event_type type, const void* data, uint64 size);
         void subscribe_raw(event_type type, trampoline_fn trampoline, erased_fn fn);
         void unsubscribe_raw(event_type type, erased_fn fn);
+
+        void set_subscriber_owner(uint32 owner_id);
+        void unsubscribe_owner(uint32 owner_id);
 
     public:
         void dispatch(registry& world);
@@ -363,10 +367,41 @@ namespace soul {
     };
 
     // ========================================================================
+    // DYNAMIC MODULES (HOT-RELOADABLE GAMEPLAY & TOOLS CONTRACT)
+    // ========================================================================
+
+    inline constexpr uint32 MODULE_API_VERSION = 1;
+
+    struct module_api {
+        uint32 api_version = MODULE_API_VERSION;
+        const char* name = nullptr;
+        module_flags flags = module_flags::hot_reload | module_flags::simulation;
+
+        void (*on_init)(registry& world) = nullptr; // First load only
+        void (*on_reload)(registry& world) = nullptr; // After each hot-reload
+        void (*on_unload)(registry& world) = nullptr; // Just before library unload
+        void (*on_fixed_update)(registry& world, float dt) = nullptr;
+        void (*on_frame_update)(registry& world, float dt) = nullptr;
+        void (*on_shutdown)(registry& world) = nullptr; // Final shutdown / explicit unload
+    };
+
+    using module_entry_fn = const module_api* (*)();
+
+    // ========================================================================
+    // UNIFIED COMMAND DISPATCHER (CLI / .cfg / In-Game / Terminal)
+    // ========================================================================
+
+    using command_fn = void (*)(registry& world, int argc, const char* const* argv);
+    using script_eval_fn = bool (*)(registry& world, const char* code);
+
+    // ========================================================================
     // ENGINE CONFIGURATION
     // ========================================================================
 
     struct config {
+        // --- Configuration & Bootstrap ---
+        const char* config_file = "settings.ini"; // nullptr = skip INI loading at boot
+
         // --- Window & Display ---
         const char* title = "SOUL ENGINE";
         uint32 window_width = 1280;
@@ -415,8 +450,16 @@ namespace soul {
         uint32 save_state_slots = 0;
         uint64 save_state_slot_size = 128 * KiB;
 
+        // --- Audio ---
+        float master_volume = 1.0f;
+        float music_volume = 1.0f;
+
         // --- Input (HID) ---
         float gamepad_deadzone = 0.15f;
+
+        // --- DevTools & Console ---
+        bool debug_overlay = false;
+        bool enable_terminal_console = false;
     };
 
     // ========================================================================
@@ -555,6 +598,19 @@ namespace soul {
         // --- 11. DevTools / Debug ---
         static void set_debug_overlay(bool enabled);
         static bool is_debug_overlay_enabled();
+
+        // --- 12. Modules (Dynamic DLL/SO & Hot-Reload) ---
+        static module_handle load_module(const char* filepath);
+        static void unload_module(module_handle handle);
+        static void set_module_paused(module_handle handle, bool paused);
+        static bool is_module_paused(module_handle handle);
+
+        // --- 13. Command Console (Unified Dispatcher) ---
+        static bool register_command(const char* name, command_fn callback, const char* help = "");
+        static void unregister_command(const char* name);
+        static void set_script_handler(script_eval_fn handler);
+        static bool exec(const char* command_line);
+        static bool exec_file(const char* filepath);
     };
 
     inline vessel init(const int argc, char* argv[], const config& config = {}) {
@@ -562,6 +618,8 @@ namespace soul {
     }
 
 }
+
+#define SOUL_MODULE_ENTRY extern "C" SOUL_EXPORT const ::soul::module_api* soul_module_entry()
 
 // ============================================================================
 // LOGGING & ASSERTION MACROS

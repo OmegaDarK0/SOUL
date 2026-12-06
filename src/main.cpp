@@ -1,3 +1,6 @@
+#include <cmath>
+#include <cstdio>
+#include <cstring>
 #include "soul.hpp"
 #include "components.hpp"
 
@@ -15,6 +18,10 @@ namespace {
         asset sfx_shot = {};
     };
 }
+
+// ============================================================================
+// BUILT-IN PLAYGROUND (Fallback when no external module is loaded)
+// ============================================================================
 
 static asset create_radial_light_texture() {
     constexpr int32 SIZE = 64;
@@ -59,8 +66,9 @@ static void on_collision(registry& world, const event::collision& ev) {
     vessel::get_timeline().push(hit_record{ .source = other, .was_trigger = ev.is_trigger });
 }
 
-static void setup_scene(registry& world) {
-    // Background
+static void setup_playground(registry& world) {
+    world.register_component<controller::player>();
+
     const entity bg = world.create_entity();
     world.add_component(bg, transform{ .position = {.x = 0.0f, .y = 0.0f, .z = -5.0f} });
     world.add_component(bg, sprite{
@@ -68,7 +76,6 @@ static void setup_scene(registry& world) {
         .dimension = {.x = 12.5f, .y = 9.375f}
     });
 
-    // Audio handles
     const demo_audio audio{
         .sfx_hit  = vessel::load_sound("assets/incorrect.wav"),
         .sfx_pick = vessel::load_sound("assets/correct.wav"),
@@ -77,7 +84,6 @@ static void setup_scene(registry& world) {
     world.set_context(audio);
     vessel::get_events().subscribe<event::collision>(on_collision);
 
-    // Player + 2-level hierarchy (turret -> muzzle) + non-rotating hp bar
     const entity player = world.create_entity();
     world.add_component(player, controller::player{});
     world.add_component(player, transform{});
@@ -114,7 +120,6 @@ static void setup_scene(registry& world) {
     });
     vessel::attach(hp_bar, player, hierarchy_flags::inherit_pos | hierarchy_flags::cascade_destroy);
 
-    // Moving solid obstacle + collectible trigger zone
     const entity obstacle = world.create_entity();
     world.add_component(obstacle, transform{ .position = {.x = 3.5f, .y = 0.0f, .z = 0.0f} });
     world.add_component(obstacle, velocity{ .direction = {.x = 0.0f, .y = 1.0f, .z = 0.0f}, .speed = 4.0f });
@@ -134,7 +139,6 @@ static void setup_scene(registry& world) {
         .dimension = {.x = 1.8f, .y = 1.8f}
     });
 
-    // FBO 2D lighting attached to player
     const auto [lw, lh] = world.get_context<cfg::window>();
     const asset lightmap = vessel::create_render_target(static_cast<int32>(lw), static_cast<int32>(lh));
     vessel::configure_render_target(lightmap, {.r = 0.22f, .g = 0.24f, .b = 0.34f, .a = 1.0f}, true);
@@ -160,7 +164,6 @@ static void setup_scene(registry& world) {
         .pivot = {.x = 0.0f, .y = 0.0f}
     });
 
-    // World software cursor
     vessel::set_cursor_visible(false);
     const entity reticle = world.create_entity();
     world.add_component(reticle, cursor{});
@@ -199,21 +202,21 @@ static void on_frame_update(registry& world, const float) {
     if (vessel::is_key_pressed(key_code::tab)) vessel::set_debug_overlay(!vessel::is_debug_overlay_enabled());
     if (vessel::is_key_pressed(key_code::t)) {
         for (const entity e : world.get_view<viewport, transform>()) {
-            auto& vp = world.get_component<viewport>(e);
-            vp.is_tracking = !vp.is_tracking;
-            if (!vp.is_tracking) {
+            auto&[ppu, is_tracking] = world.get_component<viewport>(e);
+            is_tracking = !is_tracking;
+            if (!is_tracking) {
                 auto& tr = world.get_component<transform>(e);
                 tr.position.x = 0.0f;
                 tr.position.y = 0.0f;
             }
         }
     }
-    if (vessel::is_key_pressed(key_code::r)) vessel::set_rewinding(true);
-    if (vessel::is_key_released(key_code::r)) vessel::set_rewinding(false);
-    if (vessel::is_key_pressed(key_code::f1)) vessel::save_state(0);
-    if (vessel::is_key_pressed(key_code::f2)) vessel::load_state(0);
-    if (vessel::is_key_pressed(key_code::f11)) vessel::save_state_file("quicksave.soul");
-    if (vessel::is_key_pressed(key_code::f12)) vessel::load_state_file("quicksave.soul");
+    if (vessel::is_key_pressed(key_code::r))     vessel::set_rewinding(true);
+    if (vessel::is_key_released(key_code::r))    vessel::set_rewinding(false);
+    if (vessel::is_key_pressed(key_code::f1))    vessel::save_state(0);
+    if (vessel::is_key_pressed(key_code::f2))    vessel::load_state(0);
+    if (vessel::is_key_pressed(key_code::f11))   vessel::save_state_file("quicksave.soul");
+    if (vessel::is_key_pressed(key_code::f12))   vessel::load_state_file("quicksave.soul");
     if (vessel::is_key_pressed(key_code::num_0)) vessel::set_time_scale(vessel::get_time_scale() > 0.0f ? 0.0f : 1.0f);
     if (vessel::is_key_pressed(key_code::num_1)) vessel::set_time_scale(vessel::get_time_scale() * 0.5f);
     if (vessel::is_key_pressed(key_code::num_2)) vessel::set_time_scale(vessel::get_time_scale() == 0.0f ? 1.0f : vessel::get_time_scale() * 2.0f);
@@ -222,41 +225,94 @@ static void on_frame_update(registry& world, const float) {
 #endif
 }
 
+// ============================================================================
+// HOST ENTRY POINT (Priority: Defaults < settings.ini < autoexec.cfg < CLI)
+// ============================================================================
+
+static void ensure_default_settings(const char* filepath) {
+    if (vessel::file_exists(filepath)) return;
+    config_store defaults{};
+    kv::set_int(defaults,   "window_width",     1280);
+    kv::set_int(defaults,   "window_height",    720);
+    kv::set_bool(defaults,  "fullscreen",       false);
+    kv::set_bool(defaults,  "vsync",            true);
+    kv::set_int(defaults,   "target_fps",       0);
+    kv::set_float(defaults, "master_volume",    1.0f);
+    kv::set_float(defaults, "music_volume",     0.8f);
+    kv::set_float(defaults, "gamepad_deadzone", 0.15f);
+    kv::set_bool(defaults,  "debug_overlay",    false);
+    vessel::save_config(filepath, defaults);
+}
+
 int main(const int argc, char* argv[]) {
+    // 1. Engine boot (automatically applies: Defaults < settings.ini < CLI boot flags)
     auto vessel = init(argc, argv, {
-        .win_flags = window_flags::fullscreen,
+        .config_file = "settings.ini",
         .memory_size = 8 * MiB,
         .max_entities = 1024,
         .max_render_commands = 1024,
         .rewind_buffer_size = 4 * MiB,
-        .save_state_slots = 4
+        .save_state_slots = 4,
+        .enable_terminal_console = SOUL_DEVTOOLS != 0
     });
 
-    config_store settings{};
-    if (!vessel::load_config("settings.cfg", settings)) {
-        kv::set_float(settings, "master_volume", 1.0f);
-        kv::set_float(settings, "gamepad_deadzone", 0.15f);
-        kv::set_bool(settings,  "debug_overlay", false);
-        vessel::save_config("settings.cfg", settings);
+    auto cfg_path = "settings.ini";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+            cfg_path = argv[++i];
+        }
     }
-    vessel::set_master_volume(kv::get_float(settings, "master_volume", 1.0f));
-    vessel::set_gamepad_deadzone(kv::get_float(settings, "gamepad_deadzone", 0.15f));
-    vessel::set_debug_overlay(kv::get_bool(settings, "debug_overlay", false));
+    ensure_default_settings(cfg_path);
 
-    registry& world = vessel::get_world();
-    world.register_component<controller::player>();
-    setup_scene(world);
+    // 2. Startup command script (autoexec.cfg)
+    if (vessel::file_exists("autoexec.cfg")) {
+        vessel::exec_file("autoexec.cfg");
+    }
 
-    vessel.set_update(on_fixed_update);
-    vessel.set_frame_update(on_frame_update);
+    // 3. CLI runtime commands (--module, --exec, +cmd)
+    bool loaded_module = false;
+    bool cli_specified_modules = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--module") == 0 && i + 1 < argc) {
+            cli_specified_modules = true;
+            if (vessel::load_module(argv[++i]).is_valid()) loaded_module = true;
+        } else if (std::strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
+            vessel::exec_file(argv[++i]);
+        } else if (argv[i][0] == '+') {
+            char cmd[256] = {};
+            std::strncpy(cmd, argv[i] + 1, sizeof(cmd) - 1);
+            while (i + 1 < argc && argv[i + 1][0] != '-' && argv[i + 1][0] != '+') {
+                std::strncat(cmd, " ", sizeof(cmd) - std::strlen(cmd) - 1);
+                std::strncat(cmd, argv[++i], sizeof(cmd) - std::strlen(cmd) - 1);
+            }
+            vessel::exec(cmd);
+        }
+    }
+
+    // 4. Modules declared in settings.ini (module_0, module_1, ...) if none forced by CLI
+    if (!cli_specified_modules) {
+        if (config_store ini{}; vessel::load_config(cfg_path, ini)) {
+            for (uint32 i = 0; i < MAX_MODULES; ++i) {
+                char key[16];
+                std::snprintf(key, sizeof(key), "module_%" PRIu32, i);
+                if (const char* path = kv::get_string(ini, key, ""); path[0] != '\0') {
+                    if (vessel::load_module(path).is_valid()) loaded_module = true;
+                }
+            }
+        }
+    }
+
+    // 5. Fallback to built-in playground if no external module is active
+    if (!loaded_module) {
+        setup_playground(vessel::get_world());
+        vessel.set_update(on_fixed_update);
+        vessel.set_frame_update(on_frame_update);
+    }
 
 #if SOUL_DEVTOOLS
     vessel::print_memory();
 #endif
 
     vessel.run();
-
-    kv::set_bool(settings, "debug_overlay", vessel::is_debug_overlay_enabled());
-    vessel::save_config("settings.cfg", settings);
     return 0;
 }

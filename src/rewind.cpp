@@ -4,18 +4,29 @@
 
 namespace soul {
 
+    namespace {
+        uint64 fnv1a_64(const char* str) {
+            uint64 hash = 14695981039346656037ULL;
+            if (str == nullptr) return hash;
+            for (const auto* p = reinterpret_cast<const uint8*>(str); *p != '\0'; ++p) {
+                hash ^= *p;
+                hash *= 1099511628211ULL;
+            }
+            return hash;
+        }
+    }
+
     namespace internal {
         record_type get_record_id_for_type(const char* type_name) {
-            static const char* registered_names[MAX_RECORD_TYPES] = {nullptr};
+            static uint64 registered_hashes[MAX_RECORD_TYPES] = {};
             static record_type next_id = 0;
 
+            const uint64 h = fnv1a_64(type_name);
             for (record_type i = 0; i < next_id; ++i) {
-                if (std::strcmp(registered_names[i], type_name) == 0) {
-                    return i;
-                }
+                if (registered_hashes[i] == h) return i;
             }
             SOUL_ASSERT(next_id < MAX_RECORD_TYPES);
-            registered_names[next_id] = type_name;
+            registered_hashes[next_id] = h;
             return next_id++;
         }
     }

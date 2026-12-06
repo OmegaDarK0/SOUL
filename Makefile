@@ -41,11 +41,11 @@ else
         $(error "Unsupported Architecture: $(RAW_ARCH)")
     endif
 
-    RED    := \033[0;31m
-    GREEN  := \033[0;32m
-    YELLOW := \033[0;33m
-    BLUE   := \033[0;34m
-    NC     := \033[0m
+    RED    := $(shell printf '\033[0;31m')
+    GREEN  := $(shell printf '\033[0;32m')
+    YELLOW := $(shell printf '\033[0;33m')
+    BLUE   := $(shell printf '\033[0;34m')
+    NC     := $(shell printf '\033[0m')
 endif
 
 INPUT_OS   := $(strip $(OS))

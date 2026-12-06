@@ -13,7 +13,7 @@ namespace soul {
         static constexpr uint32 MAX_KEY_LEN = 32;
         static constexpr uint32 MAX_VAL_LEN = 64;
 
-        char key[MAX_KEY_LEN]   = {};
+        char key[MAX_KEY_LEN] = {};
         char value[MAX_VAL_LEN] = {};
     };
 

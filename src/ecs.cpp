@@ -5,32 +5,42 @@
 
 namespace soul {
 
+    namespace {
+        uint64 fnv1a_64(const char* str) {
+            uint64 hash = 14695981039346656037ULL;
+            if (str == nullptr) return hash;
+            for (const auto* p = reinterpret_cast<const uint8*>(str); *p != '\0'; ++p) {
+                hash ^= *p;
+                hash *= 1099511628211ULL;
+            }
+            return hash;
+        }
+    }
+
     namespace internal {
         component get_component_id_for_type(const char* type_name) {
-            static const char* registered_names[MAX_COMPONENTS] = {nullptr};
+            static uint64 registered_hashes[MAX_COMPONENTS] = {};
             static component next_id = 0;
 
+            const uint64 h = fnv1a_64(type_name);
             for (component i = 0; i < next_id; ++i) {
-                if (std::strcmp(registered_names[i], type_name) == 0) {
-                    return i;
-                }
+                if (registered_hashes[i] == h) return i;
             }
             SOUL_ASSERT(next_id < MAX_COMPONENTS);
-            registered_names[next_id] = type_name;
+            registered_hashes[next_id] = h;
             return next_id++;
         }
 
         uint32 get_context_id_for_type(const char* type_name) {
-            static const char* registered_names[MAX_CONTEXTS] = {nullptr};
+            static uint64 registered_hashes[MAX_CONTEXTS] = {};
             static uint32 next_id = 0;
 
+            const uint64 h = fnv1a_64(type_name);
             for (uint32 i = 0; i < next_id; ++i) {
-                if (std::strcmp(registered_names[i], type_name) == 0) {
-                    return i;
-                }
+                if (registered_hashes[i] == h) return i;
             }
             SOUL_ASSERT(next_id < MAX_CONTEXTS);
-            registered_names[next_id] = type_name;
+            registered_hashes[next_id] = h;
             return next_id++;
         }
     }
@@ -156,15 +166,18 @@ namespace soul {
             entity* m_entity_to_index = nullptr;
             entity* m_index_to_entity = nullptr;
             uint64 m_elem_size = 0;
+            uint32 m_elem_align = 0;
             uint32 m_size = 0;
             entity m_max_entities = 0;
 
         public:
             [[nodiscard]] uint64 get_elem_size() const { return m_elem_size; }
+            [[nodiscard]] uint32 get_elem_align() const { return m_elem_align; }
 
             void init(const entity max_entities, const uint64 elem_size, const uint32 elem_align, VoidArena* target_arena) {
                 m_max_entities = max_entities;
                 m_elem_size = elem_size;
+                m_elem_align = elem_align;
                 m_size = 0;
 
                 m_data = static_cast<uint8*>(
@@ -368,7 +381,16 @@ namespace soul {
 
     void registry::register_component_raw(const component type, const uint64 elem_size, const uint32 elem_align) {
         SOUL_ASSERT(type < MAX_COMPONENTS);
-        if (m_impl->pools[type] != nullptr) return;
+        if (m_impl->pools[type] != nullptr) {
+            if (m_impl->pools[type]->get_elem_size() != elem_size ||
+                m_impl->pools[type]->get_elem_align() != elem_align) {
+                SOUL_LOG_ERROR("[ECS] Component %" PRIu8 " layout changed on reload (pool: %" PRIu64 " B / align %" PRIu32
+                               ", new: %" PRIu64 " B / align %" PRIu32 "). Reset world required.",
+                               type, m_impl->pools[type]->get_elem_size(), m_impl->pools[type]->get_elem_align(),
+                               elem_size, elem_align);
+                }
+            return;
+        }
 
         auto* pool = arena_make<component_pool>(m_impl->arena);
         SOUL_ASSERT(pool != nullptr);
@@ -416,6 +438,10 @@ namespace soul {
             slot.ptr = void_arena_alloc(m_impl->arena, size, align);
             SOUL_ASSERT(slot.ptr != nullptr);
             slot.size = size;
+        } else if (slot.size != size) {
+            SOUL_LOG_ERROR("[ECS] Context %" PRIu32 " size changed on reload (slot: %" PRIu64 " B, new: %" PRIu64 " B).",
+                           id, slot.size, size);
+            return;
         }
         slot.snapshottable = snapshottable;
         std::memcpy(slot.ptr, data, size);

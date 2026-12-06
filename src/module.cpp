@@ -1,0 +1,275 @@
+#include <cstdio>
+#include <cstring>
+#include "module.hpp"
+#include "console.hpp"
+
+namespace soul {
+
+    namespace {
+        struct module_slot {
+            uint32 id = 0;
+            uint32 reload_gen = 0;
+            uint64 last_mtime = 0;
+            uint64 pending_mtime = 0;
+            void* lib_handle = nullptr;
+            const module_api* api = nullptr;
+            char source_path[256] = {};
+            char live_path[256] = {};
+            bool active = false;
+            bool paused = false;
+        };
+
+        module_slot s_slots[MAX_MODULES] = {};
+        uint32 s_next_id = 1;
+        float s_poll_accum = 0.0f;
+
+        const char* get_lib_ext() {
+#ifdef _WIN32
+            return ".dll";
+#else
+            return ".so";
+#endif
+        }
+
+        void remove_live_copy(module_slot& slot) {
+            if (slot.live_path[0] != '\0' && std::strcmp(slot.live_path, slot.source_path) != 0) {
+                std::remove(slot.live_path);
+                slot.live_path[0] = '\0';
+            }
+        }
+
+        bool open_library(module_slot& slot) {
+#if SOUL_DEVTOOLS
+            if (slot.api == nullptr || has_flag(slot.api->flags, module_flags::hot_reload)) {
+                slot.reload_gen++;
+                std::snprintf(slot.live_path, sizeof(slot.live_path),
+                              "./.soul_mod_%" PRIu32 "_%" PRIu32 "%s",
+                              slot.id, slot.reload_gen, get_lib_ext());
+                if (!void_file_copy(slot.source_path, slot.live_path)) {
+                    SOUL_LOG_ERROR("[MODULE] Failed to stage live copy of '%s'.", slot.source_path);
+                    slot.live_path[0] = '\0';
+                    return false;
+                }
+            } else {
+                std::strncpy(slot.live_path, slot.source_path, sizeof(slot.live_path) - 1);
+            }
+#else
+            std::strncpy(slot.live_path, slot.source_path, sizeof(slot.live_path) - 1);
+#endif
+            void* handle = void_library_load(slot.live_path);
+            if (handle == nullptr) {
+                SOUL_LOG_ERROR("[MODULE] Failed to load library '%s'.", slot.live_path);
+                remove_live_copy(slot);
+                return false;
+            }
+
+            const auto entry = reinterpret_cast<module_entry_fn>(
+                void_library_get_symbol(handle, "soul_module_entry")
+            );
+            if (entry == nullptr) {
+                SOUL_LOG_ERROR("[MODULE] Missing 'soul_module_entry' symbol in '%s'.", slot.source_path);
+                void_library_free(handle);
+                remove_live_copy(slot);
+                return false;
+            }
+
+            const module_api* api = entry();
+            if (api == nullptr || api->api_version != MODULE_API_VERSION) {
+                SOUL_LOG_ERROR("[MODULE] Incompatible API version in '%s' (expected %" PRIu32 ").",
+                               slot.source_path, MODULE_API_VERSION);
+                void_library_free(handle);
+                remove_live_copy(slot);
+                return false;
+            }
+
+            slot.lib_handle = handle;
+            slot.api = api;
+            slot.last_mtime = void_file_get_mtime(slot.source_path);
+            slot.pending_mtime = 0;
+            return true;
+        }
+
+        module_slot* find_slot(const module_handle handle) {
+            if (!handle.is_valid()) return nullptr;
+            for (auto& slot : s_slots) {
+                if (slot.active && slot.id == handle.id) return &slot;
+            }
+            return nullptr;
+        }
+    }
+
+    void modules::init() {
+        for (auto& slot : s_slots) slot = {};
+        s_next_id = 1;
+        s_poll_accum = 0.0f;
+    }
+
+    void modules::exit(registry& world, event_bus& events) {
+        for (int32 i = static_cast<int32>(MAX_MODULES) - 1; i >= 0; --i) {
+            if (s_slots[i].active) {
+                unload({ .id = s_slots[i].id }, world, events);
+            }
+        }
+    }
+
+    module_handle modules::load(const char* filepath, registry& world, event_bus& events) {
+        if (filepath == nullptr || filepath[0] == '\0') return {};
+        if (!void_file_exists(filepath)) {
+            SOUL_LOG_ERROR("[MODULE] Library not found: %s", filepath);
+            return {};
+        }
+
+        module_slot* free_slot = nullptr;
+        for (auto& slot : s_slots) {
+            if (!slot.active) {
+                free_slot = &slot;
+                break;
+            }
+        }
+        if (free_slot == nullptr) {
+            SOUL_LOG_ERROR("[MODULE] Max module slots reached (%" PRIu32 ").", MAX_MODULES);
+            return {};
+        }
+
+        *free_slot = {};
+        free_slot->id = s_next_id++;
+        std::strncpy(free_slot->source_path, filepath, sizeof(free_slot->source_path) - 1);
+
+        if (!open_library(*free_slot)) {
+            *free_slot = {};
+            return {};
+        }
+
+        free_slot->active = true;
+        events.set_subscriber_owner(free_slot->id);
+        console::set_command_owner(free_slot->id);
+
+        if (free_slot->api->on_init != nullptr) {
+            free_slot->api->on_init(world);
+        }
+        if (free_slot->api->on_reload != nullptr) {
+            free_slot->api->on_reload(world);
+        }
+
+        events.set_subscriber_owner(0);
+        console::set_command_owner(0);
+
+        SOUL_LOG_OK("[MODULE] Loaded '%s' (id=%" PRIu32 ", file='%s').",
+                    free_slot->api->name ? free_slot->api->name : "unnamed",
+                    free_slot->id, free_slot->source_path);
+        return { .id = free_slot->id };
+    }
+
+    void modules::unload(const module_handle handle, registry& world, event_bus& events) {
+        module_slot* slot = find_slot(handle);
+        if (slot == nullptr) return;
+
+        if (slot->api != nullptr) {
+            if (slot->api->on_unload != nullptr)   slot->api->on_unload(world);
+            if (slot->api->on_shutdown != nullptr) slot->api->on_shutdown(world);
+        }
+
+        events.unsubscribe_owner(slot->id);
+        console::unregister_owner(slot->id);
+
+        if (slot->lib_handle != nullptr) {
+            void_library_free(slot->lib_handle);
+        }
+        remove_live_copy(*slot);
+
+        SOUL_LOG_INFO("[MODULE] Unloaded module id=%" PRIu32 " ('%s').", slot->id, slot->source_path);
+        *slot = {};
+    }
+
+    void modules::set_paused(const module_handle handle, const bool paused) {
+        if (module_slot* slot = find_slot(handle)) slot->paused = paused;
+    }
+
+    bool modules::is_paused(const module_handle handle) {
+        const module_slot* slot = find_slot(handle);
+        return slot != nullptr && slot->paused;
+    }
+
+    uint32 modules::get_active_count() {
+        uint32 count = 0;
+        for (const auto& slot : s_slots) {
+            if (slot.active) count++;
+        }
+        return count;
+    }
+
+    void modules::poll_hot_reload(const float unscaled_dt, registry& world, event_bus& events) {
+#if SOUL_DEVTOOLS
+        s_poll_accum += unscaled_dt;
+        if (s_poll_accum < 0.25f) return;
+        s_poll_accum = 0.0f;
+
+        for (auto& slot : s_slots) {
+            if (!slot.active || slot.api == nullptr) continue;
+            if (!has_flag(slot.api->flags, module_flags::hot_reload)) continue;
+
+            const uint64 mtime = void_file_get_mtime(slot.source_path);
+            if (mtime == 0 || mtime == slot.last_mtime) {
+                slot.pending_mtime = 0;
+                continue;
+            }
+
+            // Wait one 250ms poll with stable mtime so the linker finishes writing the file
+            if (slot.pending_mtime != mtime) {
+                slot.pending_mtime = mtime;
+                continue;
+            }
+
+            SOUL_LOG_INFO("[MODULE] Hot-reloading '%s'...", slot.source_path);
+            if (slot.api->on_unload != nullptr) {
+                slot.api->on_unload(world);
+            }
+            events.unsubscribe_owner(slot.id);
+            console::unregister_owner(slot.id);
+
+            void_library_free(slot.lib_handle);
+            slot.lib_handle = nullptr;
+            slot.api = nullptr;
+            remove_live_copy(slot);
+
+            if (open_library(slot)) {
+                events.set_subscriber_owner(slot.id);
+                console::set_command_owner(slot.id);
+                if (slot.api->on_reload != nullptr) {
+                    slot.api->on_reload(world);
+                }
+                events.set_subscriber_owner(0);
+                console::set_command_owner(0);
+                SOUL_LOG_OK("[MODULE] Hot-reloaded '%s' (gen %" PRIu32 ").",
+                            slot.api->name ? slot.api->name : "unnamed", slot.reload_gen);
+            } else {
+                SOUL_LOG_ERROR("[MODULE] Hot-reload failed for '%s'; module deactivated.", slot.source_path);
+                slot = {};
+            }
+        }
+#else
+        (void)unscaled_dt;
+        (void)world;
+        (void)events;
+#endif
+    }
+
+    void modules::fixed_update(registry& world, const float fixed_dt) {
+        for (const auto& slot : s_slots) {
+            if (!slot.active || slot.paused || slot.api == nullptr) continue;
+            if (has_flag(slot.api->flags, module_flags::simulation) && slot.api->on_fixed_update != nullptr) {
+                slot.api->on_fixed_update(world, fixed_dt);
+            }
+        }
+    }
+
+    void modules::frame_update(registry& world, const float dt) {
+        for (const auto& slot : s_slots) {
+            if (!slot.active || slot.api == nullptr) continue;
+            if (const bool is_tool = has_flag(slot.api->flags, module_flags::tool); (!slot.paused || is_tool) && slot.api->on_frame_update != nullptr) {
+                slot.api->on_frame_update(world, dt);
+            }
+        }
+    }
+
+}

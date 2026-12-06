@@ -7,6 +7,7 @@
 #include "memory.hpp"
 #include "job.hpp"
 #include "time.hpp"
+#include "module.hpp"
 
 // State & Persistence
 #include "rewind.hpp"
@@ -26,6 +27,7 @@
 #include "render.hpp"
 #include "audio.hpp"
 #include "debug.hpp"
+#include "console.hpp"
 
 namespace soul {
 
@@ -143,13 +145,93 @@ namespace soul {
     // ========================================================================
 
     vessel::vessel(const int argc, char* argv[], config config) {
+        static char s_title_buf[64] = {};
+
+        auto set_win_flag = [&config](const window_flags flag, const bool enabled) {
+            const auto cur = static_cast<uint32>(config.win_flags);
+            const auto bit = static_cast<uint32>(flag);
+            config.win_flags = static_cast<window_flags>(enabled ? (cur | bit) : (cur & ~bit));
+        };
+        auto set_rnd_flag = [&config](const render_flags flag, const bool enabled) {
+            const auto cur = static_cast<uint32>(config.rnd_flags);
+            const auto bit = static_cast<uint32>(flag);
+            config.rnd_flags = static_cast<render_flags>(enabled ? (cur | bit) : (cur & ~bit));
+        };
+
+        const char* cfg_path = config.config_file;
         for (int i = 1; i < argc; ++i) {
-            if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
+            if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+                cfg_path = argv[++i];
+            }
+        }
+
+        if (config_store ini{}; cfg_path != nullptr && persistence::load_config_boot(cfg_path, ini)) {
+            if (kv::has_key(ini, "title")) {
+                std::strncpy(s_title_buf, kv::get_string(ini, "title", config.title), sizeof(s_title_buf) - 1);
+                s_title_buf[sizeof(s_title_buf) - 1] = '\0';
+                config.title = s_title_buf;
+            }
+            if (kv::has_key(ini, "window_width"))     config.window_width = static_cast<uint32>(kv::get_int(ini, "window_width", config.window_width));
+            if (kv::has_key(ini, "window_height"))    config.window_height = static_cast<uint32>(kv::get_int(ini, "window_height", config.window_height));
+            if (kv::has_key(ini, "logic_width"))      config.logic_width = static_cast<uint32>(kv::get_int(ini, "logic_width", config.logic_width));
+            if (kv::has_key(ini, "logic_height"))     config.logic_height = static_cast<uint32>(kv::get_int(ini, "logic_height", config.logic_height));
+            if (kv::has_key(ini, "fullscreen"))       set_win_flag(window_flags::fullscreen, kv::get_bool(ini, "fullscreen"));
+            if (kv::has_key(ini, "borderless"))       set_win_flag(window_flags::borderless, kv::get_bool(ini, "borderless"));
+            if (kv::has_key(ini, "resizable"))        set_win_flag(window_flags::resizable, kv::get_bool(ini, "resizable"));
+            if (kv::has_key(ini, "vsync"))            set_rnd_flag(render_flags::present_vsync, kv::get_bool(ini, "vsync"));
+
+            if (kv::has_key(ini, "memory_mb"))        config.memory_size = static_cast<uint64>(kv::get_int(ini, "memory_mb", 8)) * MiB;
+            if (kv::has_key(ini, "rewind_mb"))        config.rewind_buffer_size = static_cast<uint64>(kv::get_int(ini, "rewind_mb", 0)) * MiB;
+            if (kv::has_key(ini, "target_fps"))       config.target_fps = static_cast<uint32>(kv::get_int(ini, "target_fps", config.target_fps));
+            if (kv::has_key(ini, "seed"))             config.random_seed = static_cast<uint64>(kv::get_int(ini, "seed", 0));
+            if (kv::has_key(ini, "time_scale"))       config.time_scale = kv::get_float(ini, "time_scale", config.time_scale);
+            if (kv::has_key(ini, "rewind_speed"))     config.rewind_speed = kv::get_float(ini, "rewind_speed", config.rewind_speed);
+
+            if (kv::has_key(ini, "master_volume"))    config.master_volume = kv::get_float(ini, "master_volume", config.master_volume);
+            if (kv::has_key(ini, "music_volume"))     config.music_volume = kv::get_float(ini, "music_volume", config.music_volume);
+            if (kv::has_key(ini, "gamepad_deadzone")) config.gamepad_deadzone = kv::get_float(ini, "gamepad_deadzone", config.gamepad_deadzone);
+
+            if (kv::has_key(ini, "debug_overlay"))    config.debug_overlay = kv::get_bool(ini, "debug_overlay", config.debug_overlay);
+            if (kv::has_key(ini, "console"))          config.enable_terminal_console = kv::get_bool(ini, "console", config.enable_terminal_console);
+        }
+
+        for (int i = 1; i < argc; ++i) {
+            if (std::strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
+                std::strncpy(s_title_buf, argv[++i], sizeof(s_title_buf) - 1);
+                s_title_buf[sizeof(s_title_buf) - 1] = '\0';
+                config.title = s_title_buf;
+            } else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
                 config.window_width = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
             } else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
                 config.window_height = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+            } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
+                set_win_flag(window_flags::fullscreen, true);
+            } else if (std::strcmp(argv[i], "--windowed") == 0) {
+                set_win_flag(window_flags::fullscreen, false);
+            } else if (std::strcmp(argv[i], "--borderless") == 0) {
+                set_win_flag(window_flags::borderless, true);
+            } else if (std::strcmp(argv[i], "--vsync") == 0 && i + 1 < argc) {
+                set_rnd_flag(render_flags::present_vsync, std::atoi(argv[++i]) != 0);
             } else if (std::strcmp(argv[i], "--memory") == 0 && i + 1 < argc) {
                 config.memory_size = std::strtoull(argv[++i], nullptr, 10) * MiB;
+            } else if (std::strcmp(argv[i], "--rewind") == 0 && i + 1 < argc) {
+                config.rewind_buffer_size = std::strtoull(argv[++i], nullptr, 10) * MiB;
+            } else if (std::strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
+                config.target_fps = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+            } else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+                config.random_seed = std::strtoull(argv[++i], nullptr, 10);
+            } else if (std::strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
+                config.master_volume = std::strtof(argv[++i], nullptr);
+            } else if (std::strcmp(argv[i], "--music-volume") == 0 && i + 1 < argc) {
+                config.music_volume = std::strtof(argv[++i], nullptr);
+            } else if (std::strcmp(argv[i], "--deadzone") == 0 && i + 1 < argc) {
+                config.gamepad_deadzone = std::strtof(argv[++i], nullptr);
+            } else if (std::strcmp(argv[i], "--debug") == 0 && i + 1 < argc) {
+                config.debug_overlay = std::atoi(argv[++i]) != 0;
+            } else if (std::strcmp(argv[i], "--console") == 0) {
+                config.enable_terminal_console = true;
+            } else if (std::strcmp(argv[i], "--no-console") == 0) {
+                config.enable_terminal_console = false;
             }
         }
 
@@ -240,6 +322,12 @@ namespace soul {
         s_state->world.init(s_state->cfg.max_entities, reinterpret_cast<arena*>(world_arena));
         setup_default_world(*s_state);
 
+        audio::set_master_volume(s_state->cfg.master_volume);
+        audio::set_music_volume(s_state->cfg.music_volume);
+        debug::set_enabled(s_state->cfg.debug_overlay);
+        modules::init();
+        console::init(s_state->cfg.enable_terminal_console);
+
         SOUL_LOG_OK("SOUL initialized! (window: %" PRIu32 "x%" PRIu32 ", mem: %" PRIu64 " KiB)",
                     s_state->cfg.window_width, s_state->cfg.window_height, s_state->cfg.memory_size / KiB);
     }
@@ -247,6 +335,8 @@ namespace soul {
     vessel::~vessel() {
         job::exit();
         if (s_state != nullptr) {
+            modules::exit(s_state->world, s_state->events);
+            console::exit();
             audio::stop_all_emitters(s_state->world);
             audio::stop_music();
             debug::exit();
@@ -275,6 +365,8 @@ namespace soul {
             const float dt = s_state->timer.tick();
             void_window_poll_events(s_state->window);
             input::poll_devices(s_state->world, s_state->window);
+            console::poll_terminal(s_state->world);
+            modules::poll_hot_reload(s_state->timer.unscaled_dt(), s_state->world, s_state->events);
 
             if (void_window_should_close(s_state->window)) {
                 void_window_close(s_state->window);
@@ -332,6 +424,7 @@ namespace soul {
                     if (m_update != nullptr) {
                         m_update(s_state->world, fixed_dt);
                     }
+                    modules::fixed_update(s_state->world, fixed_dt);
                     physics::update(s_state->world, fixed_dt);
                     hierarchy::update(s_state->world);
                     scene::update(s_state->world);
@@ -356,6 +449,7 @@ namespace soul {
                 m_frame_update(s_state->world, dt);
             }
 
+            modules::frame_update(s_state->world, dt);
             hierarchy::update(s_state->world);
             camera::update(s_state->world);
             input::sync_world_cursor(s_state->world);
@@ -804,6 +898,54 @@ namespace soul {
 
     bool vessel::is_debug_overlay_enabled() {
         return debug::is_enabled();
+    }
+
+    // ========================================================================
+    // 12. MODULES
+    // ========================================================================
+
+    module_handle vessel::load_module(const char* filepath) {
+        SOUL_ASSERT(s_state != nullptr);
+        return modules::load(filepath, s_state->world, s_state->events);
+    }
+
+    void vessel::unload_module(const module_handle handle) {
+        SOUL_ASSERT(s_state != nullptr);
+        modules::unload(handle, s_state->world, s_state->events);
+    }
+
+    void vessel::set_module_paused(const module_handle handle, const bool paused) {
+        modules::set_paused(handle, paused);
+    }
+
+    bool vessel::is_module_paused(const module_handle handle) {
+        return modules::is_paused(handle);
+    }
+
+    // ========================================================================
+    // 13. COMMAND CONSOLE
+    // ========================================================================
+
+    bool vessel::register_command(const char* name, const command_fn callback, const char* help) {
+        return console::register_command(name, callback, help);
+    }
+
+    void vessel::unregister_command(const char* name) {
+        console::unregister_command(name);
+    }
+
+    void vessel::set_script_handler(const script_eval_fn handler) {
+        console::set_script_handler(handler);
+    }
+
+    bool vessel::exec(const char* command_line) {
+        SOUL_ASSERT(s_state != nullptr);
+        return console::exec(s_state->world, command_line);
+    }
+
+    bool vessel::exec_file(const char* filepath) {
+        SOUL_ASSERT(s_state != nullptr);
+        return console::exec_file(s_state->world, filepath, s_state->arenas.frame);
     }
 
 }

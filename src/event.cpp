@@ -5,18 +5,29 @@
 
 namespace soul {
 
+    namespace {
+        uint64 fnv1a_64(const char* str) {
+            uint64 hash = 14695981039346656037ULL;
+            if (str == nullptr) return hash;
+            for (const auto* p = reinterpret_cast<const uint8*>(str); *p != '\0'; ++p) {
+                hash ^= *p;
+                hash *= 1099511628211ULL;
+            }
+            return hash;
+        }
+    }
+
     namespace internal {
         event_type get_event_id_for_type(const char* type_name) {
-            static const char* registered_names[MAX_EVENT_TYPES] = {nullptr};
+            static uint64 registered_hashes[MAX_EVENT_TYPES] = {};
             static event_type next_id = 0;
 
+            const uint64 h = fnv1a_64(type_name);
             for (event_type i = 0; i < next_id; ++i) {
-                if (std::strcmp(registered_names[i], type_name) == 0) {
-                    return i;
-                }
+                if (registered_hashes[i] == h) return i;
             }
             SOUL_ASSERT(next_id < MAX_EVENT_TYPES);
-            registered_names[next_id] = type_name;
+            registered_hashes[next_id] = h;
             return next_id++;
         }
     }
@@ -37,8 +48,7 @@ namespace soul {
         struct alignas(64) event_slot {
             volatile uint32 sequence = 0;
             event_type type = 0;
-            uint16 padding = 0;
-            uint8 payload[MAX_EVENT_PAYLOAD] = {};
+            alignas(8) uint8 payload[MAX_EVENT_PAYLOAD] = {};
         };
         static_assert(sizeof(event_slot) == 64, "event_slot should fit a single 64-byte cache line.");
 
@@ -48,11 +58,13 @@ namespace soul {
         struct subscriber {
             trampoline_fn trampoline = nullptr;
             erased_fn fn = nullptr;
+            uint32 owner = 0;
         };
 
         event_slot* slots = nullptr;
         uint32 capacity = 0;
         uint32 mask = 0;
+        uint32 active_owner = 0;
 
         alignas(64) volatile uint32 write_pos = 0;
         alignas(64) uint32 read_pos = 0;
@@ -89,9 +101,8 @@ namespace soul {
         for (;;) {
             event_slot& slot = m_impl->slots[pos & m_impl->mask];
             const uint32 seq = void_atomic_load(&slot.sequence);
-            const int32 diff = static_cast<int32>(seq - pos);
 
-            if (diff == 0) {
+            if (const auto diff = static_cast<int32>(seq - pos); diff == 0) {
                 if (void_atomic_compare(&m_impl->write_pos, pos, pos + 1)) {
                     slot.type = type;
                     if (size > 0 && data != nullptr) {
@@ -121,7 +132,7 @@ namespace soul {
             if (m_impl->subscribers[type][i].fn == fn) return;
         }
         SOUL_ASSERT(count < MAX_EVENT_SUBSCRIBERS);
-        m_impl->subscribers[type][count++] = {.trampoline = trampoline, .fn = fn};
+        m_impl->subscribers[type][count++] = {.trampoline = trampoline, .fn = fn, .owner = m_impl->active_owner};
     }
 
     void event_bus::unsubscribe_raw(const event_type type, const erased_fn fn) {
@@ -141,24 +152,42 @@ namespace soul {
 
     void event_bus::clear_subscribers() {
         SOUL_ASSERT(m_impl != nullptr);
+        for (uint32 & subscriber_count : m_impl->subscriber_counts) {
+            subscriber_count = 0;
+        }
+    }
+
+    void event_bus::set_subscriber_owner(const uint32 owner_id) {
+        if (m_impl != nullptr) m_impl->active_owner = owner_id;
+    }
+
+    void event_bus::unsubscribe_owner(const uint32 owner_id) {
+        if (m_impl == nullptr || owner_id == 0) return;
         for (uint32 t = 0; t < MAX_EVENT_TYPES; ++t) {
-            m_impl->subscriber_counts[t] = 0;
+            uint32& count = m_impl->subscriber_counts[t];
+            uint32 i = 0;
+            while (i < count) {
+                if (m_impl->subscribers[t][i].owner == owner_id) {
+                    m_impl->subscribers[t][i] = m_impl->subscribers[t][count - 1];
+                    m_impl->subscribers[t][count - 1] = {};
+                    count--;
+                } else {
+                    i++;
+                }
+            }
         }
     }
 
     void event_bus::dispatch(registry& world) {
         SOUL_ASSERT(m_impl != nullptr);
 
-        // Borne le nombre d'événements traités par appel pour éviter une boucle infinie
-        // si un abonné republie un événement en cascade.
         uint32 processed = 0;
         while (processed < m_impl->capacity) {
             const uint32 pos = m_impl->read_pos;
             event_slot& slot = m_impl->slots[pos & m_impl->mask];
             const uint32 seq = void_atomic_load(&slot.sequence);
-            const int32 diff = static_cast<int32>(seq - (pos + 1));
 
-            if (diff != 0) {
+            if (const auto diff = static_cast<int32>(seq - (pos + 1)); diff != 0) {
                 break;
             }
 

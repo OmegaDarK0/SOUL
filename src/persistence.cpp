@@ -21,7 +21,7 @@ namespace soul {
             for (uint64 i = 0; i < size; ++i) {
                 crc ^= data[i];
                 for (uint32 bit = 0; bit < 8; ++bit) {
-                    crc = (crc & 1u) != 0 ? ((crc >> 1u) ^ 0xEDB88320u) : (crc >> 1u);
+                    crc = (crc & 1u) != 0 ? (crc >> 1u) ^ 0xEDB88320u : crc >> 1u;
                 }
             }
             return ~crc;
@@ -41,6 +41,38 @@ namespace soul {
                 std::memcpy(dst, src + start, len);
             }
             dst[len] = '\0';
+        }
+
+        void parse_config_buffer(const char* raw, const uint64 size, config_store& out_store) {
+            kv::clear(out_store);
+
+            uint64 line_start = 0;
+            while (line_start < size) {
+                uint64 line_end = line_start;
+                while (line_end < size && raw[line_end] != '\n') {
+                    line_end++;
+                }
+
+                uint64 p = line_start;
+                while (p < line_end && is_space(raw[p])) p++;
+
+                if (p < line_end && raw[p] != '#' && raw[p] != ';' && raw[p] != '[') {
+                    uint64 eq = p;
+                    while (eq < line_end && raw[eq] != '=') eq++;
+
+                    if (eq < line_end) {
+                        char key[config_entry::MAX_KEY_LEN];
+                        char val[config_entry::MAX_VAL_LEN];
+                        copy_trimmed(key, sizeof(key), raw, p, eq);
+                        copy_trimmed(val, sizeof(val), raw, eq + 1, line_end);
+                        if (key[0] != '\0') {
+                            kv::set_string(out_store, key, val);
+                        }
+                    }
+                }
+
+                line_start = line_end + 1;
+            }
         }
     }
 
@@ -188,36 +220,7 @@ namespace soul {
             return false;
         }
 
-        kv::clear(out_store);
-
-        uint64 line_start = 0;
-        while (line_start < file_size) {
-            uint64 line_end = line_start;
-            while (line_end < file_size && raw[line_end] != '\n') {
-                line_end++;
-            }
-
-            uint64 p = line_start;
-            while (p < line_end && is_space(raw[p])) p++;
-
-            if (p < line_end && raw[p] != '#' && raw[p] != ';' && raw[p] != '[') {
-                uint64 eq = p;
-                while (eq < line_end && raw[eq] != '=') eq++;
-
-                if (eq < line_end) {
-                    char key[config_entry::MAX_KEY_LEN];
-                    char val[config_entry::MAX_VAL_LEN];
-                    copy_trimmed(key, sizeof(key), raw, p, eq);
-                    copy_trimmed(val, sizeof(val), raw, eq + 1, line_end);
-                    if (key[0] != '\0') {
-                        kv::set_string(out_store, key, val);
-                    }
-                }
-            }
-
-            line_start = line_end + 1;
-        }
-
+        parse_config_buffer(raw, file_size, out_store);
         SOUL_LOG_OK("[STORAGE] Loaded config '%s' (%" PRIu32 " keys).", filepath, out_store.count);
         return true;
     }
@@ -271,6 +274,20 @@ namespace soul {
 
         SOUL_LOG_OK("[STORAGE] Loaded state '%s' (tick %" PRIu64 ", %" PRIu64 " KiB).",
                     filepath, out_tick, (file_size + 1023) / 1024);
+        return true;
+    }
+
+    bool persistence::load_config_boot(const char* filepath, config_store& out_store) {
+        if (filepath == nullptr || filepath[0] == '\0') return false;
+        std::FILE* f = std::fopen(filepath, "rb");
+        if (f == nullptr) return false;
+
+        char buf[4096];
+        const size_t read_bytes = std::fread(buf, 1, sizeof(buf) - 1, f);
+        std::fclose(f);
+        buf[read_bytes] = '\0';
+
+        parse_config_buffer(buf, read_bytes, out_store);
         return true;
     }
 }

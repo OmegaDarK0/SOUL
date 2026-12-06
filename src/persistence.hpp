@@ -19,6 +19,7 @@ namespace soul {
                                     const timeline_log& timeline, uint64 tick, VoidArena* scratch_arena);
         static bool load_state_file(const char* filepath, registry& world,
                                     timeline_log& timeline, uint64& out_tick, VoidArena* scratch_arena);
+        static bool load_config_boot(const char* filepath, config_store& out_store);
     };
 
 }

@@ -114,10 +114,12 @@ namespace soul {
     };
 
     enum class animator_flags : uint8 {
-        none     = 0,
-        playing  = 1u << 0,
-        loop     = 1u << 1,
-        finished = 1u << 2
+        none = 0,
+        playing = 1u << 0,
+        loop = 1u << 1,
+        finished = 1u << 2,
+        ping_pong = 1u << 3,
+        reversed = 1u << 4
     };
 
     constexpr animator_flags operator|(const animator_flags a, const animator_flags b) {
@@ -228,6 +230,35 @@ namespace soul {
         dpad_left,
         dpad_right
     };
+
+    inline constexpr uint32 MAX_MODULES = 8;
+    inline constexpr uint32 MAX_COMMANDS = 64;
+
+    struct module_handle {
+        uint32 id = 0;
+
+        [[nodiscard]] constexpr bool is_valid() const { return id != 0; }
+        [[nodiscard]] constexpr bool operator==(const module_handle&) const = default;
+    };
+
+    enum class module_flags : uint32 {
+        none = 0,
+        hot_reload = 1u << 0,
+        simulation = 1u << 1,
+        tool = 1u << 2
+    };
+
+    constexpr module_flags operator|(const module_flags a, const module_flags b) {
+        return static_cast<module_flags>(static_cast<uint32>(a) | static_cast<uint32>(b));
+    }
+
+    constexpr module_flags operator&(const module_flags a, const module_flags b) {
+        return static_cast<module_flags>(static_cast<uint32>(a) & static_cast<uint32>(b));
+    }
+
+    [[nodiscard]] constexpr bool has_flag(const module_flags value, const module_flags flag) {
+        return (static_cast<uint32>(value) & static_cast<uint32>(flag)) != 0;
+    }
 
 }
 
