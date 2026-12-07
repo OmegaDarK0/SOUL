@@ -1,10 +1,19 @@
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include "soul.hpp"
-#include "components.hpp"
+
+#if SOUL_DEVTOOLS
+    #include <cmath>
+    #include "components.hpp"
+#endif
 
 using namespace soul;
+
+#if SOUL_DEVTOOLS
+
+// ============================================================================
+// BUILT-IN PLAYGROUND (Debug & Profile fallback when no external shard is bound)
+// ============================================================================
 
 namespace {
     struct hit_record {
@@ -18,10 +27,6 @@ namespace {
         asset sfx_shot = {};
     };
 }
-
-// ============================================================================
-// BUILT-IN PLAYGROUND (Fallback when no external module is loaded)
-// ============================================================================
 
 static asset create_radial_light_texture() {
     constexpr int32 SIZE = 64;
@@ -196,7 +201,6 @@ static void on_frame_update(registry& world, const float) {
         else vessel::exit();
     }
 
-#if SOUL_DEVTOOLS
     if (vessel::is_text_input_active()) return;
 
     if (vessel::is_key_pressed(key_code::tab)) vessel::set_debug_overlay(!vessel::is_debug_overlay_enabled());
@@ -222,8 +226,9 @@ static void on_frame_update(registry& world, const float) {
     if (vessel::is_key_pressed(key_code::num_2)) vessel::set_time_scale(vessel::get_time_scale() == 0.0f ? 1.0f : vessel::get_time_scale() * 2.0f);
     if (vessel::is_key_pressed(key_code::num_3)) vessel::set_rewind_speed(vessel::get_rewind_speed() * 0.5f);
     if (vessel::is_key_pressed(key_code::num_4)) vessel::set_rewind_speed(vessel::get_rewind_speed() * 2.0f);
-#endif
 }
+
+#endif // SOUL_DEVTOOLS
 
 // ============================================================================
 // HOST ENTRY POINT (Priority: Defaults < settings.ini < autoexec.cfg < CLI)
@@ -246,7 +251,7 @@ static void ensure_default_settings(const char* filepath) {
 
 int main(const int argc, char* argv[]) {
     // 1. Engine boot (automatically applies: Defaults < settings.ini < CLI boot flags)
-    auto vessel = init(argc, argv, {
+    auto app = init(argc, argv, {
         .config_file = "settings.ini",
         .memory_size = 8 * MiB,
         .max_entities = 1024,
@@ -269,13 +274,13 @@ int main(const int argc, char* argv[]) {
         vessel::exec_file("autoexec.cfg");
     }
 
-    // 3. CLI runtime commands (--module, --exec, +cmd)
-    bool loaded_module = false;
-    bool cli_specified_modules = false;
+    // 3. CLI runtime commands (--shard, --exec, +cmd)
+    bool bound_shard = false;
+    bool cli_specified_shards = false;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--module") == 0 && i + 1 < argc) {
-            cli_specified_modules = true;
-            if (vessel::load_module(argv[++i]).is_valid()) loaded_module = true;
+        if (std::strcmp(argv[i], "--shard") == 0 && i + 1 < argc) {
+            cli_specified_shards = true;
+            if (vessel::bind_shard(argv[++i]).is_valid()) bound_shard = true;
         } else if (std::strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
             vessel::exec_file(argv[++i]);
         } else if (argv[i][0] == '+') {
@@ -289,30 +294,33 @@ int main(const int argc, char* argv[]) {
         }
     }
 
-    // 4. Modules declared in settings.ini (module_0, module_1, ...) if none forced by CLI
-    if (!cli_specified_modules) {
+    // 4. Shards declared in settings.ini (shard_0, shard_1, ...) if none forced by CLI
+    if (!cli_specified_shards) {
         if (config_store ini{}; vessel::load_config(cfg_path, ini)) {
-            for (uint32 i = 0; i < MAX_MODULES; ++i) {
+            for (uint32 i = 0; i < MAX_SHARDS; ++i) {
                 char key[16];
-                std::snprintf(key, sizeof(key), "module_%" PRIu32, i);
+                std::snprintf(key, sizeof(key), "shard_%" PRIu32, i);
                 if (const char* path = kv::get_string(ini, key, ""); path[0] != '\0') {
-                    if (vessel::load_module(path).is_valid()) loaded_module = true;
+                    if (vessel::bind_shard(path).is_valid()) bound_shard = true;
                 }
             }
         }
     }
 
-    // 5. Fallback to built-in playground if no external module is active
-    if (!loaded_module) {
-        setup_playground(vessel::get_world());
-        vessel.set_update(on_fixed_update);
-        vessel.set_frame_update(on_frame_update);
-    }
-
+    // 5. Fallback: built-in playground in debug/profile, pure empty vessel in release
 #if SOUL_DEVTOOLS
+    if (!bound_shard) {
+        setup_playground(vessel::get_world());
+        app.set_update(on_fixed_update);
+        app.set_frame_update(on_frame_update);
+    }
     vessel::print_memory();
+#else
+    if (!bound_shard) {
+        SOUL_LOG_WARN("[HOST] No shard bound; running as empty vessel.");
+    }
 #endif
 
-    vessel.run();
+    app.run();
     return 0;
 }

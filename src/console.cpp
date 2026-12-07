@@ -96,7 +96,7 @@ namespace soul {
                 SOUL_LOG_WARN("Usage: load_module <path>");
                 return;
             }
-            vessel::load_module(argv[1]);
+            vessel::bind_shard(argv[1]);
         }
 
         void cmd_unload_module(registry&, const int argc, const char* const* argv) {
@@ -104,7 +104,7 @@ namespace soul {
                 SOUL_LOG_WARN("Usage: unload_module <id>");
                 return;
             }
-            vessel::unload_module({ .id = static_cast<uint32>(std::strtoul(argv[1], nullptr, 10)) });
+            vessel::unbind_shard({ .id = static_cast<uint32>(std::strtoul(argv[1], nullptr, 10)) });
         }
 
         void cmd_save_state(registry&, const int argc, const char* const* argv) {

@@ -270,7 +270,7 @@ define SYNC_VENDOR
     fi
 endef
 
-.PHONY: all lib stub run debug profile clean fclean distclean purge re prerelease release info
+.PHONY: all lib stub run debug profile release clean fclean distclean purge re stage package info
 
 all: $(BUILD_BIN) $(BUILD_STUB)
 
@@ -319,6 +319,9 @@ debug:
 profile:
 	@$(MAKE) --no-print-directory all MODE=profile
 
+release:
+	@$(MAKE) --no-print-directory all MODE=release
+
 clean:
 	@rm -rf $(OBJ_DIR) $(DEP_DIR) $(MODE_STAMP)
 	@echo "$(RED)[CLEAN] Removed objects and dependencies for $(BUILD_OS)-$(BUILD_ARCH)$(TAG_SUFFIX) [$(MODE)].$(NC)"
@@ -339,47 +342,53 @@ re:
 	@$(MAKE) --no-print-directory fclean
 	@$(MAKE) --no-print-directory all
 
-prerelease:
-	@echo "$(YELLOW)[PRERELEASE] Building package ($(DIST_NAME))...$(NC)"
-	@$(MAKE) --no-print-directory all MODE=release
-	@echo "$(BLUE)[PRERELEASE] Creating directory structure...$(NC)"
+stage:
+	@echo "$(YELLOW)[STAGE] Building package ($(DIST_NAME)) [mode=$(MODE)]...$(NC)"
+	@$(MAKE) --no-print-directory all MODE=$(MODE)
+	@echo "$(BLUE)[STAGE] Creating directory structure...$(NC)"
 	@rm -rf $(DIST_DIR)
 	@mkdir -p $(DIST_DIR)/bin $(DIST_DIR)/lib $(DIST_DIR)/$(INC_DIR)
-	@echo "$(BLUE)[PRERELEASE] Exporting public headers...$(NC)"
+	@echo "$(BLUE)[STAGE] Exporting public headers...$(NC)"
 	@cp -r $(INC_DIR)/* $(DIST_DIR)/$(INC_DIR)/ 2>/dev/null || true
 ifeq ($(BUILD_OS),windows)
-	@echo "$(BLUE)[PRERELEASE] Exporting Windows binaries...$(NC)"
+	@echo "$(BLUE)[STAGE] Exporting Windows binaries...$(NC)"
 	@cp -P $(BUILD_STUB) $(DIST_DIR)/ 2>/dev/null || true
 	@cp -P $(BUILD_BIN) $(DIST_DIR)/bin/ 2>/dev/null || true
 	@cp -P $(BIN_DIR)/*.dll $(DIST_DIR)/bin/ 2>/dev/null || true
 	@cp -P $(LIB_DIR)/lib$(NAME).dll.a $(DIST_DIR)/lib/ 2>/dev/null || true
 else ifeq ($(BUILD_OS),linux)
-	@echo "$(BLUE)[PRERELEASE] Exporting Linux binaries...$(NC)"
+	@echo "$(BLUE)[STAGE] Exporting Linux binaries...$(NC)"
 	@cp -P $(BUILD_STUB) $(DIST_DIR)/ 2>/dev/null || true
 	@cp -P $(BUILD_BIN) $(DIST_DIR)/bin/ 2>/dev/null || true
 	@cp -P $(LIB_DIR)/*.so* $(DIST_DIR)/lib/ 2>/dev/null || true
 endif
-	@echo "$(BLUE)[PRERELEASE] Attaching assets and documentation...$(NC)"
+	@echo "$(BLUE)[STAGE] Attaching documentation...$(NC)"
+ifneq ($(MODE),release)
 	@if [ -d "assets" ]; then cp -r assets $(DIST_DIR)/; fi
-	@cp *.md $(DIST_DIR)/ 2>/dev/null || true
-	@echo "$(GREEN)[SUCCESS] Prerelease ready in: $(DIST_DIR)$(NC)"
-
-release: prerelease
-	@echo "$(YELLOW)[RELEASE] Finalizing release ($(DIST_NAME))...$(NC)"
-ifeq ($(BUILD_OS),windows)
-	@echo "$(BLUE)[RELEASE] Stripping Windows binaries...$(NC)"
-	@$(STRIP) $(DIST_DIR)/$(STUB_NAME) $(DIST_DIR)/bin/*.exe $(DIST_DIR)/bin/*.dll 2>/dev/null || true
-else ifeq ($(BUILD_OS),linux)
-	@echo "$(BLUE)[RELEASE] Stripping Linux binaries...$(NC)"
-	@$(STRIP) $(DIST_DIR)/$(STUB_NAME) $(DIST_DIR)/bin/$(BIN_NAME) $(DIST_DIR)/lib/*.so* 2>/dev/null || true
 endif
-	@echo "$(BLUE)[RELEASE] Compressing archives...$(NC)"
+	@cp *.md $(DIST_DIR)/ 2>/dev/null || true
+	@echo "$(GREEN)[SUCCESS] Stage ready in: $(DIST_DIR)$(NC)"
+
+package: stage
+	@echo "$(YELLOW)[PACKAGE] Finalizing package ($(DIST_NAME)) [mode=$(MODE)]...$(NC)"
+ifeq ($(MODE),release)
+    ifeq ($(BUILD_OS),windows)
+	@echo "$(BLUE)[PACKAGE] Stripping Windows binaries...$(NC)"
+	@$(STRIP) $(DIST_DIR)/$(STUB_NAME) $(DIST_DIR)/bin/*.exe $(DIST_DIR)/bin/*.dll 2>/dev/null || true
+    else ifeq ($(BUILD_OS),linux)
+	@echo "$(BLUE)[PACKAGE] Stripping Linux binaries...$(NC)"
+	@$(STRIP) $(DIST_DIR)/$(STUB_NAME) $(DIST_DIR)/bin/$(BIN_NAME) $(DIST_DIR)/lib/*.so* 2>/dev/null || true
+    endif
+else
+	@echo "$(BLUE)[PACKAGE] Keeping debug symbols (MODE=$(MODE)).$(NC)"
+endif
+	@echo "$(BLUE)[PACKAGE] Compressing archives...$(NC)"
 	@cd dist && zip -ryq $(DIST_NAME).zip $(DIST_NAME) 2>/dev/null || echo "$(YELLOW)[WARNING] 'zip' failed.$(NC)"
 	@cd dist && tar -czf $(DIST_NAME).tar.gz $(DIST_NAME) 2>/dev/null || echo "$(YELLOW)[WARNING] 'tar' failed.$(NC)"
 	@echo "$(GREEN)==================================================$(NC)"
-	@echo "$(GREEN)[SUCCESS] Release packaged in: $(DIST_DIR)$(NC)"
-	@echo "$(GREEN)[SUCCESS] Archives created:    dist/$(DIST_NAME).zip$(NC)"
-	@echo "$(GREEN)                               dist/$(DIST_NAME).tar.gz$(NC)"
+	@echo "$(GREEN)[SUCCESS] Package ready in: $(DIST_DIR)$(NC)"
+	@echo "$(GREEN)[SUCCESS] Archives created: dist/$(DIST_NAME).zip$(NC)"
+	@echo "$(GREEN)                            dist/$(DIST_NAME).tar.gz$(NC)"
 	@echo "$(GREEN)==================================================$(NC)"
 
 info:

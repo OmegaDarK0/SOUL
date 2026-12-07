@@ -1,13 +1,13 @@
 #include <cstdlib>
 #include "void.h"
 #include "soul.hpp"
+#include "shard.hpp"
 #include "components.hpp"
 
 // Core & Memory
 #include "memory.hpp"
 #include "job.hpp"
 #include "time.hpp"
-#include "module.hpp"
 
 // State & Persistence
 #include "rewind.hpp"
@@ -325,7 +325,7 @@ namespace soul {
         audio::set_master_volume(s_state->cfg.master_volume);
         audio::set_music_volume(s_state->cfg.music_volume);
         debug::set_enabled(s_state->cfg.debug_overlay);
-        modules::init();
+        shards::init();
         console::init(s_state->cfg.enable_terminal_console);
 
         SOUL_LOG_OK("SOUL initialized! (window: %" PRIu32 "x%" PRIu32 ", mem: %" PRIu64 " KiB)",
@@ -335,7 +335,7 @@ namespace soul {
     vessel::~vessel() {
         job::exit();
         if (s_state != nullptr) {
-            modules::exit(s_state->world, s_state->events);
+            shards::exit(s_state->world, s_state->events);
             console::exit();
             audio::stop_all_emitters(s_state->world);
             audio::stop_music();
@@ -366,7 +366,7 @@ namespace soul {
             void_window_poll_events(s_state->window);
             input::poll_devices(s_state->world, s_state->window);
             console::poll_terminal(s_state->world);
-            modules::poll_hot_reload(s_state->timer.unscaled_dt(), s_state->world, s_state->events);
+            shards::poll_hot_reload(s_state->timer.unscaled_dt(), s_state->world, s_state->events);
 
             if (void_window_should_close(s_state->window)) {
                 void_window_close(s_state->window);
@@ -424,7 +424,7 @@ namespace soul {
                     if (m_update != nullptr) {
                         m_update(s_state->world, fixed_dt);
                     }
-                    modules::fixed_update(s_state->world, fixed_dt);
+                    shards::fixed_update(s_state->world, fixed_dt);
                     physics::update(s_state->world, fixed_dt);
                     hierarchy::update(s_state->world);
                     scene::update(s_state->world);
@@ -449,7 +449,7 @@ namespace soul {
                 m_frame_update(s_state->world, dt);
             }
 
-            modules::frame_update(s_state->world, dt);
+            shards::frame_update(s_state->world, dt);
             hierarchy::update(s_state->world);
             camera::update(s_state->world);
             input::sync_world_cursor(s_state->world);
@@ -901,25 +901,25 @@ namespace soul {
     }
 
     // ========================================================================
-    // 12. MODULES
+    // 12. SHARDS
     // ========================================================================
 
-    module_handle vessel::load_module(const char* filepath) {
+    shard vessel::bind_shard(const char* filepath) {
         SOUL_ASSERT(s_state != nullptr);
-        return modules::load(filepath, s_state->world, s_state->events);
+        return shards::bind(filepath, s_state->world, s_state->events);
     }
 
-    void vessel::unload_module(const module_handle handle) {
+    void vessel::unbind_shard(const shard handle) {
         SOUL_ASSERT(s_state != nullptr);
-        modules::unload(handle, s_state->world, s_state->events);
+        shards::unbind(handle, s_state->world, s_state->events);
     }
 
-    void vessel::set_module_paused(const module_handle handle, const bool paused) {
-        modules::set_paused(handle, paused);
+    void vessel::set_shard_dormant(const shard handle, const bool paused) {
+        shards::set_dormant(handle, paused);
     }
 
-    bool vessel::is_module_paused(const module_handle handle) {
-        return modules::is_paused(handle);
+    bool vessel::is_shard_dormant(const shard handle) {
+        return shards::is_dormant(handle);
     }
 
     // ========================================================================

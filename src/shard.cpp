@@ -1,37 +1,28 @@
 #include <cstdio>
 #include <cstring>
-#include "module.hpp"
+#include "shard.hpp"
 #include "console.hpp"
 
 namespace soul {
 
     namespace {
-        struct module_slot {
+        struct shard_slot {
             uint32 id = 0;
             uint32 reload_gen = 0;
             uint64 last_mtime = 0;
             uint64 pending_mtime = 0;
             void* lib_handle = nullptr;
-            const module_api* api = nullptr;
+            const shard_api* api = nullptr;
             char source_path[256] = {};
+            char stem[128] = {};
             char live_path[256] = {};
             bool active = false;
             bool paused = false;
         };
 
-        module_slot s_slots[MAX_MODULES] = {};
+        shard_slot s_slots[MAX_SHARDS] = {};
         uint32 s_next_id = 1;
         float s_poll_accum = 0.0f;
-
-#if SOUL_DEVTOOLS
-        const char* get_lib_ext() {
-    #ifdef _WIN32
-            return ".dll";
-    #else
-            return ".so";
-    #endif
-        }
-#endif
 
         void copy_str(char* dst, const size_t cap, const char* src) {
             if (cap == 0) return;
@@ -41,22 +32,65 @@ namespace soul {
             dst[len] = '\0';
         }
 
-        void remove_live_copy(module_slot& slot) {
+        void extract_shard_stem(const char* path, char* out, const size_t cap) {
+            if (cap == 0) return;
+            const char* base = path != nullptr ? path : "";
+            for (const char* p = base; *p != '\0'; ++p) {
+                if (*p == '/' || *p == '\\') base = p + 1;
+            }
+
+            size_t len = std::strlen(base);
+            if (len > 3 && std::strcmp(base + len - 3, ".so") == 0) {
+                len -= 3;
+            } else if (len > 4 && (std::strcmp(base + len - 4, ".dll") == 0 ||
+                                   std::strcmp(base + len - 4, ".DLL") == 0)) {
+                len -= 4;
+            }
+
+            if (len > 3 && std::strncmp(base, "lib", 3) == 0) {
+                base += 3;
+                len -= 3;
+            }
+
+            if (len == 0) {
+                copy_str(out, cap, "shard");
+                return;
+            }
+            if (len >= cap) len = cap - 1;
+            std::memcpy(out, base, len);
+            out[len] = '\0';
+        }
+
+        void remove_live_copy(shard_slot& slot) {
             if (slot.live_path[0] != '\0' && std::strcmp(slot.live_path, slot.source_path) != 0) {
                 std::remove(slot.live_path);
                 slot.live_path[0] = '\0';
             }
         }
 
-        bool open_library(module_slot& slot) {
+        void remove_all_staged_copies(const shard_slot& slot) {
 #if SOUL_DEVTOOLS
-            if (slot.api == nullptr || has_flag(slot.api->flags, module_flags::hot_reload)) {
+            if (slot.stem[0] == '\0') return;
+            char path[256];
+            std::snprintf(path, sizeof(path), "./%s.prime.shard", slot.stem);
+            std::remove(path);
+            std::snprintf(path, sizeof(path), "./%s.echo.shard", slot.stem);
+            std::remove(path);
+#else
+            (void)slot;
+#endif
+        }
+
+        bool open_library(shard_slot& slot) {
+#if SOUL_DEVTOOLS
+            if (slot.api == nullptr || has_flag(slot.api->flags, shard_flags::hot_reload)) {
                 slot.reload_gen++;
+                const char* phase = (slot.reload_gen % 2 == 1) ? "prime" : "echo";
                 std::snprintf(slot.live_path, sizeof(slot.live_path),
-                              "./.soul_mod_%" PRIu32 "_%" PRIu32 "%s",
-                              slot.id, slot.reload_gen, get_lib_ext());
+                              "./%s.%s.shard", slot.stem, phase);
                 if (!void_file_copy(slot.source_path, slot.live_path)) {
-                    SOUL_LOG_ERROR("[MODULE] Failed to stage live copy of '%s'.", slot.source_path);
+                    SOUL_LOG_ERROR("[SHARD] Failed to stage live copy of '%s' -> '%s'.",
+                                   slot.source_path, slot.live_path);
                     slot.live_path[0] = '\0';
                     return false;
                 }
@@ -68,25 +102,25 @@ namespace soul {
 #endif
             void* handle = void_library_load(slot.live_path);
             if (handle == nullptr) {
-                SOUL_LOG_ERROR("[MODULE] Failed to load library '%s'.", slot.live_path);
+                SOUL_LOG_ERROR("[SHARD] Failed to load library '%s'.", slot.live_path);
                 remove_live_copy(slot);
                 return false;
             }
 
-            const auto entry = reinterpret_cast<module_entry_fn>(
-                void_library_get_symbol(handle, "soul_module_entry")
+            const auto manifest = reinterpret_cast<shard_manifest_fn>(
+                void_library_get_symbol(handle, "soul_shard_manifest")
             );
-            if (entry == nullptr) {
-                SOUL_LOG_ERROR("[MODULE] Missing 'soul_module_entry' symbol in '%s'.", slot.source_path);
+            if (manifest == nullptr) {
+                SOUL_LOG_ERROR("[SHARD] Missing 'soul_shard_manifest' symbol in '%s'.", slot.source_path);
                 void_library_free(handle);
                 remove_live_copy(slot);
                 return false;
             }
 
-            const module_api* api = entry();
-            if (api == nullptr || api->api_version != MODULE_API_VERSION) {
-                SOUL_LOG_ERROR("[MODULE] Incompatible API version in '%s' (expected %" PRIu32 ").",
-                               slot.source_path, MODULE_API_VERSION);
+            const shard_api* api = manifest();
+            if (api == nullptr || api->api_version != SHARD_API_VERSION) {
+                SOUL_LOG_ERROR("[SHARD] Incompatible API version in '%s' (expected %" PRIu32 ").",
+                               slot.source_path, SHARD_API_VERSION);
                 void_library_free(handle);
                 remove_live_copy(slot);
                 return false;
@@ -99,7 +133,7 @@ namespace soul {
             return true;
         }
 
-        module_slot* find_slot(const module_handle handle) {
+        shard_slot* find_slot(const shard handle) {
             if (!handle.is_valid()) return nullptr;
             for (auto& slot : s_slots) {
                 if (slot.active && slot.id == handle.id) return &slot;
@@ -108,28 +142,28 @@ namespace soul {
         }
     }
 
-    void modules::init() {
+    void shards::init() {
         for (auto& slot : s_slots) slot = {};
         s_next_id = 1;
         s_poll_accum = 0.0f;
     }
 
-    void modules::exit(registry& world, event_bus& events) {
-        for (int32 i = static_cast<int32>(MAX_MODULES) - 1; i >= 0; --i) {
+    void shards::exit(registry& world, event_bus& events) {
+        for (int32 i = static_cast<int32>(MAX_SHARDS) - 1; i >= 0; --i) {
             if (s_slots[i].active) {
-                unload({ .id = s_slots[i].id }, world, events);
+                unbind({ .id = s_slots[i].id }, world, events);
             }
         }
     }
 
-    module_handle modules::load(const char* filepath, registry& world, event_bus& events) {
+    shard shards::bind(const char* filepath, registry& world, event_bus& events) {
         if (filepath == nullptr || filepath[0] == '\0') return {};
         if (!void_file_exists(filepath)) {
-            SOUL_LOG_ERROR("[MODULE] Library not found: %s", filepath);
+            SOUL_LOG_ERROR("[SHARD] Library not found: %s", filepath);
             return {};
         }
 
-        module_slot* free_slot = nullptr;
+        shard_slot* free_slot = nullptr;
         for (auto& slot : s_slots) {
             if (!slot.active) {
                 free_slot = &slot;
@@ -137,13 +171,14 @@ namespace soul {
             }
         }
         if (free_slot == nullptr) {
-            SOUL_LOG_ERROR("[MODULE] Max module slots reached (%" PRIu32 ").", MAX_MODULES);
+            SOUL_LOG_ERROR("[SHARD] Max shard slots reached (%" PRIu32 ").", MAX_SHARDS);
             return {};
         }
 
         *free_slot = {};
         free_slot->id = s_next_id++;
         copy_str(free_slot->source_path, sizeof(free_slot->source_path), filepath);
+        extract_shard_stem(filepath, free_slot->stem, sizeof(free_slot->stem));
 
         if (!open_library(*free_slot)) {
             *free_slot = {};
@@ -164,14 +199,14 @@ namespace soul {
         events.set_subscriber_owner(0);
         console::set_command_owner(0);
 
-        SOUL_LOG_OK("[MODULE] Loaded '%s' (id=%" PRIu32 ", file='%s').",
+        SOUL_LOG_OK("[SHARD] binded '%s' (id=%" PRIu32 ", file='%s').",
                     free_slot->api->name ? free_slot->api->name : "unnamed",
                     free_slot->id, free_slot->source_path);
         return { .id = free_slot->id };
     }
 
-    void modules::unload(const module_handle handle, registry& world, event_bus& events) {
-        module_slot* slot = find_slot(handle);
+    void shards::unbind(const shard handle, registry& world, event_bus& events) {
+        shard_slot* slot = find_slot(handle);
         if (slot == nullptr) return;
 
         if (slot->api != nullptr) {
@@ -186,21 +221,22 @@ namespace soul {
             void_library_free(slot->lib_handle);
         }
         remove_live_copy(*slot);
+        remove_all_staged_copies(*slot);
 
-        SOUL_LOG_INFO("[MODULE] Unloaded module id=%" PRIu32 " ('%s').", slot->id, slot->source_path);
+        SOUL_LOG_INFO("[SHARD] Unbinded shard id=%" PRIu32 " ('%s').", slot->id, slot->source_path);
         *slot = {};
     }
 
-    void modules::set_paused(const module_handle handle, const bool paused) {
-        if (module_slot* slot = find_slot(handle)) slot->paused = paused;
+    void shards::set_dormant(const shard handle, const bool paused) {
+        if (shard_slot* slot = find_slot(handle)) slot->paused = paused;
     }
 
-    bool modules::is_paused(const module_handle handle) {
-        const module_slot* slot = find_slot(handle);
+    bool shards::is_dormant(const shard handle) {
+        const shard_slot* slot = find_slot(handle);
         return slot != nullptr && slot->paused;
     }
 
-    uint32 modules::get_active_count() {
+    uint32 shards::get_active_count() {
         uint32 count = 0;
         for (const auto& slot : s_slots) {
             if (slot.active) count++;
@@ -208,7 +244,7 @@ namespace soul {
         return count;
     }
 
-    void modules::poll_hot_reload(const float unscaled_dt, registry& world, event_bus& events) {
+    void shards::poll_hot_reload(const float unscaled_dt, registry& world, event_bus& events) {
 #if SOUL_DEVTOOLS
         s_poll_accum += unscaled_dt;
         if (s_poll_accum < 0.25f) return;
@@ -216,7 +252,7 @@ namespace soul {
 
         for (auto& slot : s_slots) {
             if (!slot.active || slot.api == nullptr) continue;
-            if (!has_flag(slot.api->flags, module_flags::hot_reload)) continue;
+            if (!has_flag(slot.api->flags, shard_flags::hot_reload)) continue;
 
             const uint64 mtime = void_file_get_mtime(slot.source_path);
             if (mtime == 0 || mtime == slot.last_mtime) {
@@ -230,7 +266,7 @@ namespace soul {
                 continue;
             }
 
-            SOUL_LOG_INFO("[MODULE] Hot-reloading '%s'...", slot.source_path);
+            SOUL_LOG_INFO("[SHARD] Hot-reloading '%s'...", slot.source_path);
             if (slot.api->on_unload != nullptr) {
                 slot.api->on_unload(world);
             }
@@ -250,10 +286,12 @@ namespace soul {
                 }
                 events.set_subscriber_owner(0);
                 console::set_command_owner(0);
-                SOUL_LOG_OK("[MODULE] Hot-reloaded '%s' (gen %" PRIu32 ").",
-                            slot.api->name ? slot.api->name : "unnamed", slot.reload_gen);
+                const char* phase = slot.reload_gen % 2 == 1 ? "prime" : "echo";
+                SOUL_LOG_OK("[SHARD] Hot-reloaded '%s' (%s, gen %" PRIu32 ").",
+                            slot.api->name ? slot.api->name : "unnamed", phase, slot.reload_gen);
             } else {
-                SOUL_LOG_ERROR("[MODULE] Hot-reload failed for '%s'; module deactivated.", slot.source_path);
+                SOUL_LOG_ERROR("[SHARD] Hot-reload failed for '%s'; shard deactivated.", slot.source_path);
+                remove_all_staged_copies(slot);
                 slot = {};
             }
         }
@@ -264,19 +302,19 @@ namespace soul {
 #endif
     }
 
-    void modules::fixed_update(registry& world, const float fixed_dt) {
+    void shards::fixed_update(registry& world, const float fixed_dt) {
         for (const auto& slot : s_slots) {
             if (!slot.active || slot.paused || slot.api == nullptr) continue;
-            if (has_flag(slot.api->flags, module_flags::simulation) && slot.api->on_fixed_update != nullptr) {
+            if (has_flag(slot.api->flags, shard_flags::simulation) && slot.api->on_fixed_update != nullptr) {
                 slot.api->on_fixed_update(world, fixed_dt);
             }
         }
     }
 
-    void modules::frame_update(registry& world, const float dt) {
+    void shards::frame_update(registry& world, const float dt) {
         for (const auto& slot : s_slots) {
             if (!slot.active || slot.api == nullptr) continue;
-            if (const bool is_tool = has_flag(slot.api->flags, module_flags::tool); (!slot.paused || is_tool) && slot.api->on_frame_update != nullptr) {
+            if (const bool is_tool = has_flag(slot.api->flags, shard_flags::tool); (!slot.paused || is_tool) && slot.api->on_frame_update != nullptr) {
                 slot.api->on_frame_update(world, dt);
             }
         }

@@ -247,7 +247,7 @@ namespace soul {
 
     class SOUL_API event_bus {
         friend class vessel;
-        friend struct modules;
+        friend struct shards;
 
         using erased_fn = void (*)();
         using trampoline_fn = void (*)(registry& world, const void* payload, erased_fn fn);
@@ -367,25 +367,25 @@ namespace soul {
     };
 
     // ========================================================================
-    // DYNAMIC MODULES (HOT-RELOADABLE GAMEPLAY & TOOLS CONTRACT)
+    // DYNAMIC SHARDS (HOT-RELOADABLE GAMEPLAY & TOOLS CONTRACT)
     // ========================================================================
 
-    inline constexpr uint32 MODULE_API_VERSION = 1;
+    inline constexpr uint32 SHARD_API_VERSION = 1;
 
-    struct module_api {
-        uint32 api_version = MODULE_API_VERSION;
+    struct shard_api {
+        uint32 api_version = SHARD_API_VERSION;
         const char* name = nullptr;
-        module_flags flags = module_flags::hot_reload | module_flags::simulation;
+        shard_flags flags = shard_flags::hot_reload | shard_flags::simulation;
 
-        void (*on_init)(registry& world) = nullptr; // First load only
-        void (*on_reload)(registry& world) = nullptr; // After each hot-reload
-        void (*on_unload)(registry& world) = nullptr; // Just before library unload
+        void (*on_init)(registry& world) = nullptr;           // First load only
+        void (*on_reload)(registry& world) = nullptr;         // After each hot-reload
+        void (*on_unload)(registry& world) = nullptr;         // Just before library unload
         void (*on_fixed_update)(registry& world, float dt) = nullptr;
         void (*on_frame_update)(registry& world, float dt) = nullptr;
-        void (*on_shutdown)(registry& world) = nullptr; // Final shutdown / explicit unload
+        void (*on_shutdown)(registry& world) = nullptr;       // Final shutdown / explicit unload
     };
 
-    using module_entry_fn = const module_api* (*)();
+    using shard_manifest_fn = const shard_api* (*)();
 
     // ========================================================================
     // UNIFIED COMMAND DISPATCHER (CLI / .cfg / In-Game / Terminal)
@@ -599,11 +599,11 @@ namespace soul {
         static void set_debug_overlay(bool enabled);
         static bool is_debug_overlay_enabled();
 
-        // --- 12. Modules (Dynamic DLL/SO & Hot-Reload) ---
-        static module_handle load_module(const char* filepath);
-        static void unload_module(module_handle handle);
-        static void set_module_paused(module_handle handle, bool paused);
-        static bool is_module_paused(module_handle handle);
+        // --- 12. Shards (Dynamic DLL/SO & Hot-Reload) ---
+        static shard bind_shard(const char* filepath);
+        static void unbind_shard(shard handle);
+        static void set_shard_dormant(shard handle, bool paused);
+        static bool is_shard_dormant(shard handle);
 
         // --- 13. Command Console (Unified Dispatcher) ---
         static bool register_command(const char* name, command_fn callback, const char* help = "");
@@ -619,7 +619,13 @@ namespace soul {
 
 }
 
-#define SOUL_MODULE_ENTRY extern "C" SOUL_EXPORT const ::soul::module_api* soul_module_entry()
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define SOUL_SHARD_DEFINE(...) \
+    extern "C" SOUL_EXPORT const ::soul::shard_api* soul_shard_manifest() { \
+        static constexpr ::soul::shard_api api __VA_ARGS__; \
+        return &api; \
+    }
+// NOLINTEND(bugprone-macro-parentheses)
 
 // ============================================================================
 // LOGGING & ASSERTION MACROS
