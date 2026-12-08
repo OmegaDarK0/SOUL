@@ -206,7 +206,7 @@ static void on_frame_update(registry& world, const float) {
     if (vessel::is_key_pressed(key_code::tab)) vessel::set_debug_overlay(!vessel::is_debug_overlay_enabled());
     if (vessel::is_key_pressed(key_code::t)) {
         for (const entity e : world.get_view<viewport, transform>()) {
-            auto&[ppu, is_tracking] = world.get_component<viewport>(e);
+            auto& [ppu, is_tracking] = world.get_component<viewport>(e);
             is_tracking = !is_tracking;
             if (!is_tracking) {
                 auto& tr = world.get_component<transform>(e);
@@ -234,32 +234,9 @@ static void on_frame_update(registry& world, const float) {
 // HOST ENTRY POINT (Priority: Defaults < settings.ini < autoexec.cfg < CLI)
 // ============================================================================
 
-static void ensure_default_settings(const char* filepath) {
-    if (vessel::file_exists(filepath)) return;
-    config_store defaults{};
-    kv::set_int(defaults,   "window_width",     1280);
-    kv::set_int(defaults,   "window_height",    720);
-    kv::set_bool(defaults,  "fullscreen",       false);
-    kv::set_bool(defaults,  "vsync",            true);
-    kv::set_int(defaults,   "target_fps",       0);
-    kv::set_float(defaults, "master_volume",    1.0f);
-    kv::set_float(defaults, "music_volume",     0.8f);
-    kv::set_float(defaults, "gamepad_deadzone", 0.15f);
-    kv::set_bool(defaults,  "debug_overlay",    false);
-    vessel::save_config(filepath, defaults);
-}
-
 int main(const int argc, char* argv[]) {
-    // 1. Engine boot (automatically applies: Defaults < settings.ini < CLI boot flags)
-    auto app = init(argc, argv, {
-        .config_file = "settings.ini",
-        .memory_size = 8 * MiB,
-        .max_entities = 1024,
-        .max_render_commands = 1024,
-        .rewind_buffer_size = 4 * MiB,
-        .save_state_slots = 4,
-        .enable_terminal_console = SOUL_DEVTOOLS != 0
-    });
+    // 1. Engine boot (automatically applies: soul::config{} < settings.ini < CLI boot flags)
+    auto app = init(argc, argv);
 
     auto cfg_path = "settings.ini";
     for (int i = 1; i < argc; ++i) {
@@ -267,7 +244,9 @@ int main(const int argc, char* argv[]) {
             cfg_path = argv[++i];
         }
     }
-    ensure_default_settings(cfg_path);
+    if (!vessel::file_exists(cfg_path)) {
+        vessel::save_default_config(cfg_path);
+    }
 
     // 2. Startup command script (autoexec.cfg)
     if (vessel::file_exists("autoexec.cfg")) {

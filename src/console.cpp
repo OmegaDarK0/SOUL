@@ -9,7 +9,6 @@ namespace soul {
     namespace {
         constexpr uint32 MAX_LINE_LEN = 256;
         constexpr uint32 MAX_ARGS = 16;
-        constexpr uint32 FIFO_SLOTS = 16; // Power of two
 
         struct command_entry {
             char name[32] = {};

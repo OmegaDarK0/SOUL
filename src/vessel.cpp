@@ -1,4 +1,7 @@
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include "void.h"
 #include "soul.hpp"
 #include "shard.hpp"
@@ -68,6 +71,324 @@ namespace soul {
             float rewind_speed = 1.0f;
             float rewind_accum = 0.0f;
         };
+
+        // Accepts "512K", "64KiB", "2M", "2MiB", "1G", "4096B", or raw bytes ("4096").
+        uint64 parse_byte_size(const char* str, const uint64 fallback) {
+            if (str == nullptr) return fallback;
+            while (*str == ' ' || *str == '\t') ++str;
+            if (*str == '\0' || *str == '-') return fallback;
+
+            char* end = nullptr;
+            const uint64 value = std::strtoull(str, &end, 10);
+            if (end == str) return fallback;
+
+            while (*end == ' ' || *end == '\t') ++end;
+            switch (*end) {
+                case 'k': case 'K': return value * KiB;
+                case 'm': case 'M': return value * MiB;
+                case 'g': case 'G': return value * GiB;
+                case 'b': case 'B': case '\0': return value;
+                default: return fallback;
+            }
+        }
+
+        void format_byte_size(char* out, const std::size_t out_size, const uint64 bytes) {
+            if (bytes == 0)            std::snprintf(out, out_size, "0");
+            else if (bytes % GiB == 0) std::snprintf(out, out_size, "%" PRIu64 "GiB", bytes / GiB);
+            else if (bytes % MiB == 0) std::snprintf(out, out_size, "%" PRIu64 "MiB", bytes / MiB);
+            else if (bytes % KiB == 0) std::snprintf(out, out_size, "%" PRIu64 "KiB", bytes / KiB);
+            else                       std::snprintf(out, out_size, "%" PRIu64 "B",   bytes);
+        }
+
+        dt_mode parse_dt_mode(const char* str, const dt_mode fallback) {
+            if (str == nullptr) return fallback;
+            if (std::strcmp(str, "raw") == 0) return dt_mode::raw;
+            if (std::strcmp(str, "ema") == 0) return dt_mode::ema;
+            if (std::strcmp(str, "trimmed") == 0) return dt_mode::trimmed;
+            return fallback;
+        }
+
+        const char* format_dt_mode(const dt_mode mode) {
+            switch (mode) {
+                case dt_mode::ema: return "ema";
+                case dt_mode::trimmed: return "trimmed";
+                case dt_mode::raw:
+                default: return "raw";
+            }
+        }
+
+        void set_win_flag(config& cfg, const window_flags flag, const bool enabled) {
+            cfg.win_flags = enabled ? cfg.win_flags | flag : cfg.win_flags & ~flag;
+        }
+
+        void set_rnd_flag(config& cfg, const render_flags flag, const bool enabled) {
+            cfg.rnd_flags = enabled ? cfg.rnd_flags | flag : cfg.rnd_flags & ~flag;
+        }
+
+        void set_software_render(config& cfg, const bool software) {
+            set_rnd_flag(cfg, render_flags::software, software);
+            set_rnd_flag(cfg, render_flags::accelerated, !software);
+        }
+
+        void apply_config_store(config& cfg, const config_store& ini, char* title_buf, const std::size_t title_buf_size) {
+            // --- Window & Display ---
+            if (kv::has_key(ini, "title")) {
+                std::strncpy(title_buf, kv::get_string(ini, "title", cfg.title), title_buf_size - 1);
+                title_buf[title_buf_size - 1] = '\0';
+                cfg.title = title_buf;
+            }
+            if (kv::has_key(ini, "window_width"))    cfg.window_width  = static_cast<uint32>(kv::get_int(ini, "window_width",  static_cast<int32>(cfg.window_width)));
+            if (kv::has_key(ini, "window_height"))   cfg.window_height = static_cast<uint32>(kv::get_int(ini, "window_height", static_cast<int32>(cfg.window_height)));
+            if (kv::has_key(ini, "logic_width"))     cfg.logic_width   = static_cast<uint32>(kv::get_int(ini, "logic_width",   static_cast<int32>(cfg.logic_width)));
+            if (kv::has_key(ini, "logic_height"))    cfg.logic_height  = static_cast<uint32>(kv::get_int(ini, "logic_height",  static_cast<int32>(cfg.logic_height)));
+            if (kv::has_key(ini, "fullscreen"))      set_win_flag(cfg, window_flags::fullscreen, kv::get_bool(ini, "fullscreen"));
+            if (kv::has_key(ini, "borderless"))      set_win_flag(cfg, window_flags::borderless, kv::get_bool(ini, "borderless"));
+            if (kv::has_key(ini, "resizable"))       set_win_flag(cfg, window_flags::resizable,  kv::get_bool(ini, "resizable"));
+            if (kv::has_key(ini, "vsync"))           set_rnd_flag(cfg, render_flags::present_vsync, kv::get_bool(ini, "vsync"));
+            if (kv::has_key(ini, "software_render")) set_software_render(cfg, kv::get_bool(ini, "software_render"));
+
+            // --- Memory Arenas (B / KiB / MiB / GiB) ---
+            if (kv::has_key(ini, "memory_size"))     cfg.memory_size        = parse_byte_size(kv::get_string(ini, "memory_size",   ""), cfg.memory_size);
+            if (kv::has_key(ini, "engine_memory"))   cfg.engine_memory_size = parse_byte_size(kv::get_string(ini, "engine_memory", ""), cfg.engine_memory_size);
+            if (kv::has_key(ini, "world_memory"))    cfg.world_memory_size  = parse_byte_size(kv::get_string(ini, "world_memory",  ""), cfg.world_memory_size);
+            if (kv::has_key(ini, "stage_memory"))    cfg.stage_memory_size  = parse_byte_size(kv::get_string(ini, "stage_memory",  ""), cfg.stage_memory_size);
+            if (kv::has_key(ini, "frame_memory"))    cfg.frame_memory_size  = parse_byte_size(kv::get_string(ini, "frame_memory",  ""), cfg.frame_memory_size);
+
+            // --- World & Spatial Grid ---
+            if (kv::has_key(ini, "world_width"))     cfg.world_width  = kv::get_float(ini, "world_width",  cfg.world_width);
+            if (kv::has_key(ini, "world_height"))    cfg.world_height = kv::get_float(ini, "world_height", cfg.world_height);
+            if (kv::has_key(ini, "ppu"))             cfg.ppu          = kv::get_float(ini, "ppu",          cfg.ppu);
+            if (kv::has_key(ini, "grid_width"))      cfg.grid_width   = static_cast<uint32>(kv::get_int(ini, "grid_width",  static_cast<int32>(cfg.grid_width)));
+            if (kv::has_key(ini, "grid_height"))     cfg.grid_height  = static_cast<uint32>(kv::get_int(ini, "grid_height", static_cast<int32>(cfg.grid_height)));
+            if (kv::has_key(ini, "cell_size"))       cfg.cell_size    = kv::get_float(ini, "cell_size",    cfg.cell_size);
+
+            // --- Engine Capacities ---
+            if (kv::has_key(ini, "max_entities"))        cfg.max_entities        = static_cast<uint32>(kv::get_int(ini, "max_entities",        static_cast<int32>(cfg.max_entities)));
+            if (kv::has_key(ini, "max_assets"))          cfg.max_assets          = static_cast<uint32>(kv::get_int(ini, "max_assets",          static_cast<int32>(cfg.max_assets)));
+            if (kv::has_key(ini, "max_render_commands")) cfg.max_render_commands = static_cast<uint32>(kv::get_int(ini, "max_render_commands", static_cast<int32>(cfg.max_render_commands)));
+            if (kv::has_key(ini, "max_jobs"))            cfg.max_jobs            = static_cast<uint32>(kv::get_int(ini, "max_jobs",            static_cast<int32>(cfg.max_jobs)));
+            if (kv::has_key(ini, "max_events"))          cfg.max_events          = static_cast<uint32>(kv::get_int(ini, "max_events",          static_cast<int32>(cfg.max_events)));
+            if (kv::has_key(ini, "max_audio_queue"))     cfg.max_audio_queue     = static_cast<uint32>(kv::get_int(ini, "max_audio_queue",     static_cast<int32>(cfg.max_audio_queue)));
+
+            // --- Time, PRNG & Simulation ---
+            if (kv::has_key(ini, "random_seed"))  cfg.random_seed  = std::strtoull(kv::get_string(ini, "random_seed", "0"), nullptr, 10);
+            if (kv::has_key(ini, "target_fps"))   cfg.target_fps   = static_cast<uint32>(kv::get_int(ini, "target_fps", static_cast<int32>(cfg.target_fps)));
+            if (kv::has_key(ini, "tick_rate"))    cfg.tick_rate    = static_cast<uint32>(kv::get_int(ini, "tick_rate",  static_cast<int32>(cfg.tick_rate)));
+            if (kv::has_key(ini, "dt_mode"))      cfg.dt_filter    = parse_dt_mode(kv::get_string(ini, "dt_mode", "raw"), cfg.dt_filter);
+            if (kv::has_key(ini, "dt_smoothing")) cfg.dt_smoothing = kv::get_float(ini, "dt_smoothing", cfg.dt_smoothing);
+            if (kv::has_key(ini, "dt_snapping"))  cfg.dt_snapping  = kv::get_bool(ini, "dt_snapping",   cfg.dt_snapping);
+            if (kv::has_key(ini, "max_dt"))       cfg.max_dt       = kv::get_float(ini, "max_dt",       cfg.max_dt);
+            if (kv::has_key(ini, "time_scale"))   cfg.time_scale   = kv::get_float(ini, "time_scale",   cfg.time_scale);
+
+            // --- Rewind & Save States ---
+            if (kv::has_key(ini, "rewind_buffer"))        cfg.rewind_buffer_size       = parse_byte_size(kv::get_string(ini, "rewind_buffer", ""), cfg.rewind_buffer_size);
+            if (kv::has_key(ini, "rewind_interval"))      cfg.rewind_snapshot_interval = static_cast<uint32>(kv::get_int(ini, "rewind_interval", static_cast<int32>(cfg.rewind_snapshot_interval)));
+            if (kv::has_key(ini, "rewind_speed"))         cfg.rewind_speed             = kv::get_float(ini, "rewind_speed", cfg.rewind_speed);
+            if (kv::has_key(ini, "max_timeline_records")) cfg.max_timeline_records     = static_cast<uint32>(kv::get_int(ini, "max_timeline_records", static_cast<int32>(cfg.max_timeline_records)));
+            if (kv::has_key(ini, "save_state_slots"))     cfg.save_state_slots         = static_cast<uint32>(kv::get_int(ini, "save_state_slots", static_cast<int32>(cfg.save_state_slots)));
+            if (kv::has_key(ini, "save_state_slot_size")) cfg.save_state_slot_size     = parse_byte_size(kv::get_string(ini, "save_state_slot_size", ""), cfg.save_state_slot_size);
+
+            // --- Audio & Input ---
+            if (kv::has_key(ini, "master_volume"))    cfg.master_volume    = kv::get_float(ini, "master_volume",    cfg.master_volume);
+            if (kv::has_key(ini, "music_volume"))     cfg.music_volume     = kv::get_float(ini, "music_volume",     cfg.music_volume);
+            if (kv::has_key(ini, "gamepad_deadzone")) cfg.gamepad_deadzone = kv::get_float(ini, "gamepad_deadzone", cfg.gamepad_deadzone);
+
+            // --- DevTools & Console ---
+            if (kv::has_key(ini, "debug_overlay"))    cfg.debug_overlay           = kv::get_bool(ini, "debug_overlay", cfg.debug_overlay);
+            if (kv::has_key(ini, "console"))          cfg.enable_terminal_console = kv::get_bool(ini, "console",       cfg.enable_terminal_console);
+        }
+
+        void apply_cli_args(config& cfg, const int argc, char* argv[], char* title_buf, const std::size_t title_buf_size) {
+            for (int i = 1; i < argc; ++i) {
+                const auto is = [&](const char* flag) { return std::strcmp(argv[i], flag) == 0; };
+
+                // --- Window & Display ---
+                if (const bool has_next = i + 1 < argc; is("--title") && has_next) {
+                    std::strncpy(title_buf, argv[++i], title_buf_size - 1);
+                    title_buf[title_buf_size - 1] = '\0';
+                    cfg.title = title_buf;
+                } else if (is("--width") && has_next) {
+                    cfg.window_width = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--height") && has_next) {
+                    cfg.window_height = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--logic-width") && has_next) {
+                    cfg.logic_width = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--logic-height") && has_next) {
+                    cfg.logic_height = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--fullscreen")) {
+                    set_win_flag(cfg, window_flags::fullscreen, true);
+                } else if (is("--windowed")) {
+                    set_win_flag(cfg, window_flags::fullscreen, false);
+                } else if (is("--borderless")) {
+                    set_win_flag(cfg, window_flags::borderless, true);
+                } else if (is("--resizable") && has_next) {
+                    set_win_flag(cfg, window_flags::resizable, std::atoi(argv[++i]) != 0);
+                } else if (is("--vsync") && has_next) {
+                    set_rnd_flag(cfg, render_flags::present_vsync, std::atoi(argv[++i]) != 0);
+                } else if (is("--software-render") && has_next) {
+                    set_software_render(cfg, std::atoi(argv[++i]) != 0);
+
+                // --- Memory Arenas ---
+                } else if (is("--memory") && has_next) {
+                    cfg.memory_size = parse_byte_size(argv[++i], cfg.memory_size);
+                } else if (is("--engine-memory") && has_next) {
+                    cfg.engine_memory_size = parse_byte_size(argv[++i], cfg.engine_memory_size);
+                } else if (is("--world-memory") && has_next) {
+                    cfg.world_memory_size = parse_byte_size(argv[++i], cfg.world_memory_size);
+                } else if (is("--stage-memory") && has_next) {
+                    cfg.stage_memory_size = parse_byte_size(argv[++i], cfg.stage_memory_size);
+                } else if (is("--frame-memory") && has_next) {
+                    cfg.frame_memory_size = parse_byte_size(argv[++i], cfg.frame_memory_size);
+
+                // --- World & Spatial Grid ---
+                } else if (is("--world-width") && has_next) {
+                    cfg.world_width = std::strtof(argv[++i], nullptr);
+                } else if (is("--world-height") && has_next) {
+                    cfg.world_height = std::strtof(argv[++i], nullptr);
+                } else if (is("--ppu") && has_next) {
+                    cfg.ppu = std::strtof(argv[++i], nullptr);
+                } else if (is("--grid-width") && has_next) {
+                    cfg.grid_width = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--grid-height") && has_next) {
+                    cfg.grid_height = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--cell-size") && has_next) {
+                    cfg.cell_size = std::strtof(argv[++i], nullptr);
+
+                // --- Engine Capacities ---
+                } else if (is("--max-entities") && has_next) {
+                    cfg.max_entities = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--max-assets") && has_next) {
+                    cfg.max_assets = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--max-render-commands") && has_next) {
+                    cfg.max_render_commands = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--max-jobs") && has_next) {
+                    cfg.max_jobs = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--max-events") && has_next) {
+                    cfg.max_events = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--max-audio-queue") && has_next) {
+                    cfg.max_audio_queue = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+
+                // --- Time, PRNG & Simulation ---
+                } else if (is("--seed") && has_next) {
+                    cfg.random_seed = std::strtoull(argv[++i], nullptr, 10);
+                } else if (is("--fps") && has_next) {
+                    cfg.target_fps = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--tick-rate") && has_next) {
+                    cfg.tick_rate = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--dt-mode") && has_next) {
+                    cfg.dt_filter = parse_dt_mode(argv[++i], cfg.dt_filter);
+                } else if (is("--dt-smoothing") && has_next) {
+                    cfg.dt_smoothing = std::strtof(argv[++i], nullptr);
+                } else if (is("--dt-snapping") && has_next) {
+                    cfg.dt_snapping = std::atoi(argv[++i]) != 0;
+                } else if (is("--max-dt") && has_next) {
+                    cfg.max_dt = std::strtof(argv[++i], nullptr);
+                } else if (is("--time-scale") && has_next) {
+                    cfg.time_scale = std::strtof(argv[++i], nullptr);
+
+                // --- Rewind & Save States ---
+                } else if (is("--rewind") && has_next) {
+                    cfg.rewind_buffer_size = parse_byte_size(argv[++i], cfg.rewind_buffer_size);
+                } else if (is("--rewind-interval") && has_next) {
+                    cfg.rewind_snapshot_interval = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--rewind-speed") && has_next) {
+                    cfg.rewind_speed = std::strtof(argv[++i], nullptr);
+                } else if (is("--max-timeline-records") && has_next) {
+                    cfg.max_timeline_records = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--save-slots") && has_next) {
+                    cfg.save_state_slots = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
+                } else if (is("--save-slot-size") && has_next) {
+                    cfg.save_state_slot_size = parse_byte_size(argv[++i], cfg.save_state_slot_size);
+
+                // --- Audio & Input ---
+                } else if (is("--volume") && has_next) {
+                    cfg.master_volume = std::strtof(argv[++i], nullptr);
+                } else if (is("--music-volume") && has_next) {
+                    cfg.music_volume = std::strtof(argv[++i], nullptr);
+                } else if (is("--deadzone") && has_next) {
+                    cfg.gamepad_deadzone = std::strtof(argv[++i], nullptr);
+
+                // --- DevTools & Console ---
+                } else if (is("--debug") && has_next) {
+                    cfg.debug_overlay = std::atoi(argv[++i]) != 0;
+                } else if (is("--console")) {
+                    cfg.enable_terminal_console = true;
+                } else if (is("--no-console")) {
+                    cfg.enable_terminal_console = false;
+                }
+            }
+        }
+
+        void build_config_store(const config& cfg, config_store& out) {
+            char buf[32];
+            auto set_size = [&](const char* key, const uint64 bytes) {
+                format_byte_size(buf, sizeof(buf), bytes);
+                kv::set_string(out, key, buf);
+            };
+
+            // --- Window & Display ---
+            kv::set_string(out, "title",           cfg.title != nullptr ? cfg.title : "SOUL ENGINE");
+            kv::set_int(out,    "window_width",    static_cast<int32>(cfg.window_width));
+            kv::set_int(out,    "window_height",   static_cast<int32>(cfg.window_height));
+            kv::set_int(out,    "logic_width",     static_cast<int32>(cfg.logic_width));
+            kv::set_int(out,    "logic_height",    static_cast<int32>(cfg.logic_height));
+            kv::set_bool(out,   "fullscreen",      has_flag(cfg.win_flags, window_flags::fullscreen));
+            kv::set_bool(out,   "borderless",      has_flag(cfg.win_flags, window_flags::borderless));
+            kv::set_bool(out,   "resizable",       has_flag(cfg.win_flags, window_flags::resizable));
+            kv::set_bool(out,   "vsync",           has_flag(cfg.rnd_flags, render_flags::present_vsync));
+            kv::set_bool(out,   "software_render", has_flag(cfg.rnd_flags, render_flags::software));
+
+            // --- Memory Arenas ---
+            set_size("memory_size",   cfg.memory_size);
+            set_size("engine_memory", cfg.engine_memory_size);
+            set_size("world_memory",  cfg.world_memory_size);
+            set_size("stage_memory",  cfg.stage_memory_size);
+            set_size("frame_memory",  cfg.frame_memory_size);
+
+            // --- World & Spatial Grid ---
+            kv::set_float(out, "world_width",  cfg.world_width);
+            kv::set_float(out, "world_height", cfg.world_height);
+            kv::set_float(out, "ppu",          cfg.ppu);
+            kv::set_int(out,   "grid_width",   static_cast<int32>(cfg.grid_width));
+            kv::set_int(out,   "grid_height",  static_cast<int32>(cfg.grid_height));
+            kv::set_float(out, "cell_size",    cfg.cell_size);
+
+            // --- Engine Capacities ---
+            kv::set_int(out, "max_entities",        static_cast<int32>(cfg.max_entities));
+            kv::set_int(out, "max_assets",          static_cast<int32>(cfg.max_assets));
+            kv::set_int(out, "max_render_commands", static_cast<int32>(cfg.max_render_commands));
+            kv::set_int(out, "max_jobs",            static_cast<int32>(cfg.max_jobs));
+            kv::set_int(out, "max_events",          static_cast<int32>(cfg.max_events));
+            kv::set_int(out, "max_audio_queue",     static_cast<int32>(cfg.max_audio_queue));
+
+            // --- Time, PRNG & Simulation ---
+            std::snprintf(buf, sizeof(buf), "%" PRIu64, cfg.random_seed);
+            kv::set_string(out, "random_seed",  buf);
+            kv::set_int(out,    "target_fps",   static_cast<int32>(cfg.target_fps));
+            kv::set_int(out,    "tick_rate",    static_cast<int32>(cfg.tick_rate));
+            kv::set_string(out, "dt_mode",      format_dt_mode(cfg.dt_filter));
+            kv::set_float(out,  "dt_smoothing", cfg.dt_smoothing);
+            kv::set_bool(out,   "dt_snapping",  cfg.dt_snapping);
+            kv::set_float(out,  "max_dt",       cfg.max_dt);
+            kv::set_float(out,  "time_scale",   cfg.time_scale);
+
+            // --- Rewind & Save States ---
+            set_size("rewind_buffer", cfg.rewind_buffer_size);
+            kv::set_int(out,   "rewind_interval",      static_cast<int32>(cfg.rewind_snapshot_interval));
+            kv::set_float(out, "rewind_speed",         cfg.rewind_speed);
+            kv::set_int(out,   "max_timeline_records", static_cast<int32>(cfg.max_timeline_records));
+            kv::set_int(out,   "save_state_slots",     static_cast<int32>(cfg.save_state_slots));
+            set_size("save_state_slot_size", cfg.save_state_slot_size);
+
+            // --- Audio & Input ---
+            kv::set_float(out, "master_volume",    cfg.master_volume);
+            kv::set_float(out, "music_volume",     cfg.music_volume);
+            kv::set_float(out, "gamepad_deadzone", cfg.gamepad_deadzone);
+
+            // --- DevTools & Console ---
+            kv::set_bool(out, "debug_overlay", cfg.debug_overlay);
+            kv::set_bool(out, "console",       cfg.enable_terminal_console);
+        }
 
         void spawn_default_camera(state& st) {
             const entity cam = st.world.create_entity();
@@ -147,17 +468,6 @@ namespace soul {
     vessel::vessel(const int argc, char* argv[], config config) {
         static char s_title_buf[64] = {};
 
-        auto set_win_flag = [&config](const window_flags flag, const bool enabled) {
-            const auto cur = static_cast<uint32>(config.win_flags);
-            const auto bit = static_cast<uint32>(flag);
-            config.win_flags = static_cast<window_flags>(enabled ? (cur | bit) : (cur & ~bit));
-        };
-        auto set_rnd_flag = [&config](const render_flags flag, const bool enabled) {
-            const auto cur = static_cast<uint32>(config.rnd_flags);
-            const auto bit = static_cast<uint32>(flag);
-            config.rnd_flags = static_cast<render_flags>(enabled ? (cur | bit) : (cur & ~bit));
-        };
-
         const char* cfg_path = config.config_file;
         for (int i = 1; i < argc; ++i) {
             if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
@@ -166,74 +476,10 @@ namespace soul {
         }
 
         if (config_store ini{}; cfg_path != nullptr && persistence::load_config_boot(cfg_path, ini)) {
-            if (kv::has_key(ini, "title")) {
-                std::strncpy(s_title_buf, kv::get_string(ini, "title", config.title), sizeof(s_title_buf) - 1);
-                s_title_buf[sizeof(s_title_buf) - 1] = '\0';
-                config.title = s_title_buf;
-            }
-            if (kv::has_key(ini, "window_width"))     config.window_width = static_cast<uint32>(kv::get_int(ini, "window_width", config.window_width));
-            if (kv::has_key(ini, "window_height"))    config.window_height = static_cast<uint32>(kv::get_int(ini, "window_height", config.window_height));
-            if (kv::has_key(ini, "logic_width"))      config.logic_width = static_cast<uint32>(kv::get_int(ini, "logic_width", config.logic_width));
-            if (kv::has_key(ini, "logic_height"))     config.logic_height = static_cast<uint32>(kv::get_int(ini, "logic_height", config.logic_height));
-            if (kv::has_key(ini, "fullscreen"))       set_win_flag(window_flags::fullscreen, kv::get_bool(ini, "fullscreen"));
-            if (kv::has_key(ini, "borderless"))       set_win_flag(window_flags::borderless, kv::get_bool(ini, "borderless"));
-            if (kv::has_key(ini, "resizable"))        set_win_flag(window_flags::resizable, kv::get_bool(ini, "resizable"));
-            if (kv::has_key(ini, "vsync"))            set_rnd_flag(render_flags::present_vsync, kv::get_bool(ini, "vsync"));
-
-            if (kv::has_key(ini, "memory_mb"))        config.memory_size = static_cast<uint64>(kv::get_int(ini, "memory_mb", 8)) * MiB;
-            if (kv::has_key(ini, "rewind_mb"))        config.rewind_buffer_size = static_cast<uint64>(kv::get_int(ini, "rewind_mb", 0)) * MiB;
-            if (kv::has_key(ini, "target_fps"))       config.target_fps = static_cast<uint32>(kv::get_int(ini, "target_fps", config.target_fps));
-            if (kv::has_key(ini, "seed"))             config.random_seed = static_cast<uint64>(kv::get_int(ini, "seed", 0));
-            if (kv::has_key(ini, "time_scale"))       config.time_scale = kv::get_float(ini, "time_scale", config.time_scale);
-            if (kv::has_key(ini, "rewind_speed"))     config.rewind_speed = kv::get_float(ini, "rewind_speed", config.rewind_speed);
-
-            if (kv::has_key(ini, "master_volume"))    config.master_volume = kv::get_float(ini, "master_volume", config.master_volume);
-            if (kv::has_key(ini, "music_volume"))     config.music_volume = kv::get_float(ini, "music_volume", config.music_volume);
-            if (kv::has_key(ini, "gamepad_deadzone")) config.gamepad_deadzone = kv::get_float(ini, "gamepad_deadzone", config.gamepad_deadzone);
-
-            if (kv::has_key(ini, "debug_overlay"))    config.debug_overlay = kv::get_bool(ini, "debug_overlay", config.debug_overlay);
-            if (kv::has_key(ini, "console"))          config.enable_terminal_console = kv::get_bool(ini, "console", config.enable_terminal_console);
+            apply_config_store(config, ini, s_title_buf, sizeof(s_title_buf));
         }
 
-        for (int i = 1; i < argc; ++i) {
-            if (std::strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
-                std::strncpy(s_title_buf, argv[++i], sizeof(s_title_buf) - 1);
-                s_title_buf[sizeof(s_title_buf) - 1] = '\0';
-                config.title = s_title_buf;
-            } else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
-                config.window_width = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
-            } else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
-                config.window_height = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
-            } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
-                set_win_flag(window_flags::fullscreen, true);
-            } else if (std::strcmp(argv[i], "--windowed") == 0) {
-                set_win_flag(window_flags::fullscreen, false);
-            } else if (std::strcmp(argv[i], "--borderless") == 0) {
-                set_win_flag(window_flags::borderless, true);
-            } else if (std::strcmp(argv[i], "--vsync") == 0 && i + 1 < argc) {
-                set_rnd_flag(render_flags::present_vsync, std::atoi(argv[++i]) != 0);
-            } else if (std::strcmp(argv[i], "--memory") == 0 && i + 1 < argc) {
-                config.memory_size = std::strtoull(argv[++i], nullptr, 10) * MiB;
-            } else if (std::strcmp(argv[i], "--rewind") == 0 && i + 1 < argc) {
-                config.rewind_buffer_size = std::strtoull(argv[++i], nullptr, 10) * MiB;
-            } else if (std::strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
-                config.target_fps = static_cast<uint32>(std::strtoul(argv[++i], nullptr, 10));
-            } else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
-                config.random_seed = std::strtoull(argv[++i], nullptr, 10);
-            } else if (std::strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
-                config.master_volume = std::strtof(argv[++i], nullptr);
-            } else if (std::strcmp(argv[i], "--music-volume") == 0 && i + 1 < argc) {
-                config.music_volume = std::strtof(argv[++i], nullptr);
-            } else if (std::strcmp(argv[i], "--deadzone") == 0 && i + 1 < argc) {
-                config.gamepad_deadzone = std::strtof(argv[++i], nullptr);
-            } else if (std::strcmp(argv[i], "--debug") == 0 && i + 1 < argc) {
-                config.debug_overlay = std::atoi(argv[++i]) != 0;
-            } else if (std::strcmp(argv[i], "--console") == 0) {
-                config.enable_terminal_console = true;
-            } else if (std::strcmp(argv[i], "--no-console") == 0) {
-                config.enable_terminal_console = false;
-            }
-        }
+        apply_cli_args(config, argc, argv, s_title_buf, sizeof(s_title_buf));
 
         void_log_set_app_name(NAME);
         if (!void_init()) std::abort();
@@ -244,15 +490,15 @@ namespace soul {
         constexpr uint64 header_margin = 4 * KiB;
         SOUL_ASSERT(config.memory_size > header_margin * 8);
         const uint64 usable = config.memory_size - header_margin;
-        const uint64 frame_cap = config.frame_memory_size < usable / 8 ? config.frame_memory_size : usable / 8;
+        const uint64 frame_cap = config.frame_memory_size > 0 ? config.frame_memory_size : (usable / 16);
         const uint64 rewind_cap = config.rewind_buffer_size;
         const uint64 slots_cap = static_cast<uint64>(config.save_state_slots) * config.save_state_slot_size;
         SOUL_ASSERT(frame_cap + rewind_cap + slots_cap < usable);
         const uint64 remaining = usable - frame_cap - rewind_cap - slots_cap;
 
         const uint64 engine_cap = config.engine_memory_size > 0 ? config.engine_memory_size : remaining * 25 / 100;
-        const uint64 world_cap = config.world_memory_size > 0 ? config.world_memory_size : remaining * 45 / 100;
-        const uint64 stage_cap = config.stage_memory_size > 0 ? config.stage_memory_size : remaining * 20 / 100;
+        const uint64 world_cap  = config.world_memory_size  > 0 ? config.world_memory_size  : remaining * 45 / 100;
+        const uint64 stage_cap  = config.stage_memory_size  > 0 ? config.stage_memory_size  : remaining * 20 / 100;
         SOUL_ASSERT(engine_cap + world_cap + stage_cap <= remaining);
 
         VoidArena* engine_arena = void_arena_suballoc(root, "ENGINE", engine_cap);
@@ -273,6 +519,8 @@ namespace soul {
             .stage = stage_arena,
             .frame = frame_arena
         };
+
+        if (s_state->cfg.cell_size <= 0.0f) s_state->cfg.cell_size = 2.0f;
 
         if (s_state->cfg.grid_width == 0) {
             s_state->cfg.grid_width = static_cast<uint32>(s_state->cfg.world_width / s_state->cfg.cell_size) + 2;
@@ -315,7 +563,15 @@ namespace soul {
             static_cast<int>(s_state->cfg.logic_height)
         );
 
-        s_state->timer.init(s_state->cfg.target_fps, s_state->cfg.dt_smoothing, s_state->cfg.max_dt, s_state->cfg.fixed_dt);
+        if (s_state->cfg.tick_rate == 0) s_state->cfg.tick_rate = 60;
+        s_state->timer.init(
+            s_state->cfg.target_fps,
+            s_state->cfg.tick_rate,
+            s_state->cfg.dt_filter,
+            s_state->cfg.dt_smoothing,
+            s_state->cfg.dt_snapping,
+            s_state->cfg.max_dt
+        );
         s_state->timer.set_time_scale(s_state->cfg.time_scale);
         s_state->rewind_speed = s_state->cfg.rewind_speed > 0.0f ? s_state->cfg.rewind_speed : 1.0f;
 
@@ -714,6 +970,14 @@ namespace soul {
     bool vessel::load_config(const char* filepath, config_store& out_store) {
         SOUL_ASSERT(s_state != nullptr);
         return persistence::load_config(filepath, out_store, s_state->arenas.frame);
+    }
+
+    bool vessel::save_default_config(const char* filepath, const config& cfg) {
+        SOUL_ASSERT(s_state != nullptr);
+        if (filepath == nullptr || filepath[0] == '\0') return false;
+        config_store store{};
+        build_config_store(cfg, store);
+        return persistence::save_config(filepath, store, s_state->arenas.frame);
     }
 
     // ========================================================================

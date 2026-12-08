@@ -28,7 +28,7 @@ namespace soul {
     inline constexpr uint32 MAX_EVENT_TYPES = 64;
     inline constexpr uint32 MAX_EVENT_SUBSCRIBERS = 16;
     inline constexpr uint64 MAX_EVENT_PAYLOAD = 56;
-    
+
     using record_type = uint16;
 
     inline constexpr uint32 MAX_RECORD_TYPES = 64;
@@ -78,6 +78,18 @@ namespace soul {
         return static_cast<window_flags>(static_cast<uint32>(a) | static_cast<uint32>(b));
     }
 
+    constexpr window_flags operator&(const window_flags a, const window_flags b) {
+        return static_cast<window_flags>(static_cast<uint32>(a) & static_cast<uint32>(b));
+    }
+
+    constexpr window_flags operator~(const window_flags a) {
+        return static_cast<window_flags>(~static_cast<uint32>(a));
+    }
+
+    [[nodiscard]] constexpr bool has_flag(const window_flags value, const window_flags flag) {
+        return (static_cast<uint32>(value) & static_cast<uint32>(flag)) != 0;
+    }
+
     enum class render_flags : uint32 {
         none = 0,
         software = 1u << 0,
@@ -88,6 +100,18 @@ namespace soul {
 
     constexpr render_flags operator|(const render_flags a, const render_flags b) {
         return static_cast<render_flags>(static_cast<uint32>(a) | static_cast<uint32>(b));
+    }
+
+    constexpr render_flags operator&(const render_flags a, const render_flags b) {
+        return static_cast<render_flags>(static_cast<uint32>(a) & static_cast<uint32>(b));
+    }
+
+    constexpr render_flags operator~(const render_flags a) {
+        return static_cast<render_flags>(~static_cast<uint32>(a));
+    }
+
+    [[nodiscard]] constexpr bool has_flag(const render_flags value, const render_flags flag) {
+        return (static_cast<uint32>(value) & static_cast<uint32>(flag)) != 0;
     }
 
     enum class flip_mode : uint8 {
@@ -170,6 +194,12 @@ namespace soul {
         warn,
         error,
         fatal
+    };
+    
+    enum class dt_mode : uint8 {
+        raw = 0,
+        ema,
+        trimmed
     };
 
     struct time_metrics {

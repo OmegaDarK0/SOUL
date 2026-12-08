@@ -1,7 +1,9 @@
 #ifndef SOUL_HPP
 #define SOUL_HPP
 
+#include <array>
 #include <type_traits>
+#include <string_view>
 #include "souldef.hpp"
 #include "math.hpp"
 #include "random.hpp"
@@ -58,45 +60,79 @@ namespace soul {
         SOUL_API uint32 get_context_id_for_type(const char* type_name);
         SOUL_API event_type get_event_id_for_type(const char* type_name);
         SOUL_API record_type get_record_id_for_type(const char* type_name);
+
+        template <typename T>
+        constexpr const char* raw_type_sig() {
+#if defined(_MSC_VER)
+            return __FUNCSIG__;
+#else
+            return __PRETTY_FUNCTION__;
+#endif
+        }
+
+        template <typename T>
+        constexpr std::string_view clean_type_view() {
+            std::string_view sv = raw_type_sig<T>();
+#if defined(_MSC_VER)
+            constexpr std::string_view prefix = "raw_type_sig<";
+            constexpr std::string_view suffix = ">(void)";
+            if (const std::size_t start = sv.find(prefix); start != std::string_view::npos) {
+                sv.remove_prefix(start + prefix.size());
+            }
+            if (const std::size_t end = sv.rfind(suffix); end != std::string_view::npos) {
+                sv = sv.substr(0, end);
+            }
+            if (sv.starts_with("struct ")) sv.remove_prefix(7);
+            else if (sv.starts_with("class ")) sv.remove_prefix(6);
+            else if (sv.starts_with("enum ")) sv.remove_prefix(5);
+#else
+            constexpr std::string_view marker = "T = ";
+            if (const std::size_t start = sv.find(marker); start != std::string_view::npos) {
+                sv.remove_prefix(start + marker.size());
+            }
+            if (const std::size_t end = sv.find_first_of(";]"); end != std::string_view::npos) {
+                sv = sv.substr(0, end);
+            }
+#endif
+            while (!sv.empty() && sv.front() == ' ') sv.remove_prefix(1);
+            while (!sv.empty() && sv.back() == ' ') sv.remove_suffix(1);
+            return sv;
+        }
+
+        template <typename T>
+        struct normalized_type_name {
+            static constexpr std::string_view view = clean_type_view<T>();
+            static constexpr auto storage = [] {
+                std::array<char, view.size() + 1> arr{};
+                for (std::size_t i = 0; i < view.size(); ++i) arr[i] = view[i];
+                arr[view.size()] = '\0';
+                return arr;
+            }();
+            static constexpr const char* c_str = storage.data();
+        };
     }
 
     template <typename T>
     component get_component_type() {
-#if defined(_MSC_VER)
-        static const component type = internal::get_component_id_for_type(__FUNCSIG__);
-#else
-        static const component type = internal::get_component_id_for_type(__PRETTY_FUNCTION__);
-#endif
+        static const component type = internal::get_component_id_for_type(internal::normalized_type_name<T>::c_str);
         return type;
     }
 
     template <typename T>
     uint32 get_context_type_id() {
-#if defined(_MSC_VER)
-        static const uint32 id = internal::get_context_id_for_type(__FUNCSIG__);
-#else
-        static const uint32 id = internal::get_context_id_for_type(__PRETTY_FUNCTION__);
-#endif
+        static const uint32 id = internal::get_context_id_for_type(internal::normalized_type_name<T>::c_str);
         return id;
     }
 
     template <typename T>
     event_type get_event_type() {
-#if defined(_MSC_VER)
-        static const event_type id = internal::get_event_id_for_type(__FUNCSIG__);
-#else
-        static const event_type id = internal::get_event_id_for_type(__PRETTY_FUNCTION__);
-#endif
+        static const event_type id = internal::get_event_id_for_type(internal::normalized_type_name<T>::c_str);
         return id;
     }
 
     template <typename T>
     record_type get_record_type() {
-#if defined(_MSC_VER)
-        static const record_type id = internal::get_record_id_for_type(__FUNCSIG__);
-#else
-        static const record_type id = internal::get_record_id_for_type(__PRETTY_FUNCTION__);
-#endif
+        static const record_type id = internal::get_record_id_for_type(internal::normalized_type_name<T>::c_str);
         return id;
     }
 
@@ -395,7 +431,7 @@ namespace soul {
     using script_eval_fn = bool (*)(registry& world, const char* code);
 
     // ========================================================================
-    // ENGINE CONFIGURATION
+    // ENGINE CONFIGURATION (Minimalist Defaults — Single Source of Truth)
     // ========================================================================
 
     struct config {
@@ -404,51 +440,53 @@ namespace soul {
 
         // --- Window & Display ---
         const char* title = "SOUL ENGINE";
-        uint32 window_width = 1280;
-        uint32 window_height = 720;
+        uint32 window_width = 800;
+        uint32 window_height = 600;
         uint32 logic_width = 800;
         uint32 logic_height = 600;
         window_flags win_flags = window_flags::shown;
         render_flags rnd_flags = render_flags::accelerated | render_flags::present_vsync | render_flags::target_texture;
 
         // --- Memory Arenas ---
-        uint64 memory_size = 4 * MiB;
-        uint64 engine_memory_size = 0;
-        uint64 world_memory_size = 0;
-        uint64 stage_memory_size = 0;
-        uint64 frame_memory_size = 256 * KiB;
+        uint64 memory_size = 1 * MiB;
+        uint64 engine_memory_size = 0; // 0 = auto (25% of remaining)
+        uint64 world_memory_size = 0;  // 0 = auto (45% of remaining)
+        uint64 stage_memory_size = 0;  // 0 = auto (20% of remaining)
+        uint64 frame_memory_size = 64 * KiB;
 
         // --- World & Spatial Grid ---
         float world_width = 12.5f;
         float world_height = 9.375f;
         float ppu = 64.0f;
-        uint32 grid_width = 0;
-        uint32 grid_height = 0;
+        uint32 grid_width = 0;         // 0 = auto from world_width / cell_size
+        uint32 grid_height = 0;        // 0 = auto from world_height / cell_size
         float cell_size = 2.0f;
 
         // --- Engine Capacities ---
-        uint32 max_entities = 256;
-        uint32 max_assets = 64;
-        uint32 max_render_commands = 512;
-        uint32 max_jobs = 64;
-        uint32 max_events = 512;
-        uint32 max_audio_queue = 64;
+        uint32 max_entities = 128;
+        uint32 max_assets = 32;
+        uint32 max_render_commands = 256;
+        uint32 max_jobs = 32;
+        uint32 max_events = 128;
+        uint32 max_audio_queue = 32;
 
         // --- Time, PRNG & Simulation ---
-        uint64 random_seed = 0; // 0 = hardware entropy via void_get_random_seed()
-        uint32 target_fps = 0;
-        float dt_smoothing = 0.0f;
+        uint64 random_seed = 0;        // 0 = hardware entropy via void_get_random_seed()
+        uint32 target_fps = 0;         // 0 = uncapped (or vsync)
+        uint32 tick_rate = 60;         // Fixed simulation frequency in Hz
+        dt_mode dt_filter = dt_mode::raw;
+        float dt_smoothing = 0.0f;     // EMA factor [0.0..0.95] when dt_filter == ema
+        bool dt_snapping = false;      // Snap dt to standard refresh rates (60/120/144/240 Hz)
         float max_dt = 0.05f;
-        float fixed_dt = 1.0f / 60.0f;
         float time_scale = 1.0f;
 
         // --- Rewind & Save States ---
-        uint64 rewind_buffer_size = 0;
+        uint64 rewind_buffer_size = 0; // 0 = disabled
         uint32 rewind_snapshot_interval = 1;
         float rewind_speed = 1.0f;
-        uint32 max_timeline_records = 512;
-        uint32 save_state_slots = 0;
-        uint64 save_state_slot_size = 128 * KiB;
+        uint32 max_timeline_records = 128;
+        uint32 save_state_slots = 0;   // 0 = disabled
+        uint64 save_state_slot_size = 64 * KiB;
 
         // --- Audio ---
         float master_volume = 1.0f;
@@ -546,6 +584,7 @@ namespace soul {
 
         static bool save_config(const char* filepath, const config_store& store);
         static bool load_config(const char* filepath, config_store& out_store);
+        static bool save_default_config(const char* filepath, const config& cfg = {});
 
         // --- 7. Hierarchy (Scene Graph) ---
         static bool attach(entity child, entity parent,

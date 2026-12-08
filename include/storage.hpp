@@ -18,7 +18,7 @@ namespace soul {
     };
 
     struct config_store {
-        static constexpr uint32 MAX_ENTRIES = 64;
+        static constexpr uint32 MAX_ENTRIES = 128;
 
         config_entry entries[MAX_ENTRIES] = {};
         uint32 count = 0;
@@ -74,7 +74,7 @@ namespace soul {
 
         inline bool set_float(config_store& store, const char* key, const float value) {
             char buf[32];
-            std::snprintf(buf, sizeof(buf), "%.4f", static_cast<double>(value));
+            std::snprintf(buf, sizeof(buf), "%.7g", static_cast<double>(value));
             return set_string(store, key, buf);
         }
 
